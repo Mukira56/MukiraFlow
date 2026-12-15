@@ -56,7 +56,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 
 | Milestone | Scope | State |
 |---|---|---|
-| 0 | Environment discovery | done (Windows); Parrot pending probe run |
+| 0 | Environment discovery | done (Windows and Parrot probe) |
 | 1 | Foundation | in progress, see CHANGELOG |
 | 2 | Identity, pairing, QUIC, agent IPC | next |
 | 3 | Input capture and injection | |
