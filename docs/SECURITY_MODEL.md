@@ -30,7 +30,9 @@ attacker can install a keylogger directly.
 | Malformed input | Semantic validation (HID ranges, wheel bounds, name rules); property tests feed arbitrary bytes to the decoder | implemented |
 | Stuck keys after attack or failure | Receiver-side release of everything held, plus a watchdog | implemented (logic) |
 | Revoked device reconnecting | Device registry with revocation; revoked keys rejected (registry re-read per connection) | implemented |
-| Local IPC hijack | Named pipe with an owner-only DACL; Unix socket with mode 0600 in `$XDG_RUNTIME_DIR` | designed (M2) |
+| Local IPC hijack | Unix socket in a 0700 directory under `$XDG_RUNTIME_DIR` (ownership and mode checked at start; refuses to replace a live agent's socket). Windows: named pipe, remote clients rejected, default DACL (only owner, SYSTEM and administrators may write; a request needs write). Requests are a closed set (status, devices, layout, revoke, emergency) and limited to 4 KiB | implemented |
+| LAN announcement abuse | mDNS reveals device name and key fingerprint to the LAN, nothing more; a forged announcement can only misdirect a dial, which fails the pinned-key handshake. Can be turned off (`[network] discovery = false`) | implemented |
+| Revoked device still connected | A revoked device's live sessions are closed within 2 s (next registry scan) | implemented |
 | Path traversal in transfers | Receiver chooses the path; names sanitized; `..`, absolute paths and reserved names rejected | designed (M6) |
 | Privilege escalation (Linux) | Agent runs as the user; device access via a udev rule and group; no setuid, no root daemon | policy, documented |
 | Internet exposure | Listens on the LAN; Windows firewall rule limited to the Private profile; no relays or cloud | designed (M9 installer) |

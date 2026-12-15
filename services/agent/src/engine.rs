@@ -70,10 +70,38 @@ pub enum EngineIn {
         id: PeerId,
         side: Option<Side>,
     },
+    /// Snapshot for the local control interface.
+    Status(tokio::sync::oneshot::Sender<EngineStatus>),
+    /// Release everything and take local control back (UI button).
+    Emergency,
+}
+
+/// What the engine is doing right now, for the UI and `status`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EngineStatus {
+    pub capture: &'static str,
+    pub injection: bool,
+    pub desktop: Rect,
+    /// `idle`, `local`, `switching`, `controlling`, `controlled`,
+    /// `recovering`.
+    pub mode: &'static str,
+    /// The device being controlled, or controlling us.
+    pub with: Option<String>,
+    pub peers: Vec<PeerStatus>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PeerStatus {
+    pub fingerprint: String,
+    pub name: String,
+    pub side: Option<Side>,
+    pub screen: Option<Rect>,
+    pub rtt_ms: Option<f64>,
 }
 
 struct Peer {
     link: PeerLink,
+    fingerprint: Fingerprint,
     name: String,
     side: Option<Side>,
     screen: Option<Rect>,
@@ -212,6 +240,45 @@ impl Engine {
                 }
                 self.update_sides();
             }
+            EngineIn::Status(reply) => {
+                let _ = reply.send(self.status());
+            }
+            EngineIn::Emergency => self.emergency("requested from the app"),
+        }
+    }
+
+    fn status(&self) -> EngineStatus {
+        let name = |id: &PeerId| self.peers.get(id).map(|p| p.name.clone());
+        let (mode, with) = match self.ownership.state() {
+            State::Disconnected => ("idle", None),
+            State::LocalControl => ("local", None),
+            State::TransitionPending { target, .. } => ("switching", name(&target)),
+            State::RemoteControl { target, .. } => ("controlling", name(&target)),
+            State::Recovering { peer, .. } => ("recovering", name(&peer)),
+        };
+        let (mode, with) = match self.controlled.controller() {
+            Some((peer, _)) if matches!(mode, "idle" | "local") => ("controlled", name(&peer)),
+            _ => (mode, with),
+        };
+        let mut peers: Vec<PeerStatus> = self
+            .peers
+            .values()
+            .map(|p| PeerStatus {
+                fingerprint: p.fingerprint.to_hex(),
+                name: p.name.clone(),
+                side: p.side,
+                screen: p.screen,
+                rtt_ms: p.rtt.map(|d| d.as_secs_f64() * 1e3),
+            })
+            .collect();
+        peers.sort_by(|a, b| a.name.cmp(&b.name));
+        EngineStatus {
+            capture: self.capture.kind(),
+            injection: self.injector.is_some(),
+            desktop: self.capture.desktop(),
+            mode,
+            with,
+            peers,
         }
     }
 
@@ -243,6 +310,7 @@ impl Engine {
                 id,
                 Peer {
                     link,
+                    fingerprint,
                     name,
                     side,
                     screen: None,

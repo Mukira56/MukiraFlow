@@ -58,7 +58,161 @@ pub fn device_name(configured: &str) -> String {
 }
 
 /// Parse `host`, `host:port`, `[v6]:port` or `v6`, resolving names.
+/// Resolve a target typed by the user: an IP or host name (port optional),
+/// or else the name or fingerprint prefix of a device announced on the LAN.
 async fn resolve(target: &str) -> Result<SocketAddr, String> {
+    match resolve_host(target).await {
+        Ok(a) => Ok(a),
+        Err(e) => match find_on_lan(target).await {
+            Some(a) => Ok(a),
+            None => Err(e),
+        },
+    }
+}
+
+/// Look for `target` (device name, case-insensitive, or fingerprint prefix)
+/// among devices announced on the LAN for up to 3 s.
+async fn find_on_lan(target: &str) -> Option<SocketAddr> {
+    let want = target.to_lowercase().replace('-', "");
+    if want.is_empty() {
+        return None;
+    }
+    let disc = mf_network::Discovery::browse_only().ok()?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let found = loop {
+        let hit = disc.seen().into_iter().find(|d| {
+            d.name.to_lowercase() == target.to_lowercase()
+                || d.fingerprint.to_hex().starts_with(&want)
+        });
+        if hit.is_some() || Instant::now() >= deadline {
+            break hit;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    disc.shutdown();
+    let d = found?;
+    println!("found {} on the LAN at {}", d.name, d.addr);
+    Some(d.addr)
+}
+
+/// `status`: ask the running agent what it is doing.
+pub fn status() -> ExitCode {
+    use mf_network::ipc::{Request, request};
+    let v = match request(&Request::Status) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let s = |p: &str| {
+        v.pointer(p)
+            .and_then(|x| x.as_str())
+            .unwrap_or("?")
+            .to_owned()
+    };
+    println!("agent      running ({} {})", s("/device"), s("/version"));
+    let Some(e) = v.get("engine").filter(|e| !e.is_null()) else {
+        println!("engine     not responding");
+        return ExitCode::FAILURE;
+    };
+    let mode = s("/engine/mode");
+    match e.get("with").and_then(|w| w.as_str()) {
+        Some(w) => println!("mode       {mode} ({w})"),
+        None => println!("mode       {mode}"),
+    }
+    println!(
+        "capture    {}   injection {}",
+        s("/engine/capture"),
+        e.get("injection")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    );
+    let peers = e
+        .get("peers")
+        .and_then(|p| p.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if peers.is_empty() {
+        println!("connected  nobody");
+    }
+    for p in peers {
+        let side = p.get("side").and_then(|x| x.as_str()).unwrap_or("unplaced");
+        let rtt = p
+            .get("rtt_ms")
+            .and_then(serde_json::Value::as_f64)
+            .map_or_else(|| "-".to_owned(), |r| format!("{r:.1} ms"));
+        println!(
+            "connected  {:<20} {:<9} rtt {}",
+            p.get("name").and_then(|x| x.as_str()).unwrap_or("?"),
+            side,
+            rtt
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+/// `release`: make the running agent give back all input at once.
+pub fn release() -> ExitCode {
+    match mf_network::ipc::request(&mf_network::ipc::Request::Emergency) {
+        Ok(_) => {
+            println!("local control restored");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `discover`: list MukiraFlow devices announced on the LAN.
+pub fn discover(ctx: &Ctx) -> ExitCode {
+    let reg = match ctx.registry() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let disc = match mf_network::Discovery::browse_only() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("error: LAN discovery unavailable: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("looking for MukiraFlow devices on the local network (3 s)...");
+    std::thread::sleep(Duration::from_secs(3));
+    let mut seen = disc.seen();
+    disc.shutdown();
+    seen.retain(|d| d.fingerprint != ctx.identity.fingerprint());
+    seen.sort_by(|a, b| a.name.cmp(&b.name));
+    if seen.is_empty() {
+        println!(
+            "none found. Is `mukiraflow-agent run` running on the other machine, on the same network?"
+        );
+        return ExitCode::SUCCESS;
+    }
+    for d in seen {
+        let trust = match reg.trust(d.fingerprint) {
+            mf_network::Trust::Paired => "paired",
+            mf_network::Trust::Revoked => "revoked",
+            mf_network::Trust::Unknown => "not paired",
+        };
+        println!(
+            "{:<20} {:<22} {:<11} {}",
+            d.fingerprint.short(),
+            d.addr,
+            trust,
+            d.name
+        );
+    }
+    println!("pair with: mukiraflow-agent pair <name>");
+    ExitCode::SUCCESS
+}
+
+async fn resolve_host(target: &str) -> Result<SocketAddr, String> {
     let with_port = if target.parse::<std::net::IpAddr>().is_ok() {
         // Bare IPv4/IPv6 literal.
         SocketAddr::new(target.parse().map_err(|_| "bad address")?, DEFAULT_PORT).to_string()
@@ -183,19 +337,29 @@ async fn pair_async(
     );
     let (ep, session) = if let Some(port) = listen {
         let ep = bind(ctx, port)?;
+        let port = ep.local_addr().map_err(|e| e.to_string())?.port();
+        // Announce while waiting so the other side can `pair <name>`.
+        let announce =
+            mf_network::Discovery::start(ctx.identity.fingerprint(), &ctx.device_name, Some(port))
+                .ok();
         println!(
-            "waiting for a pairing request on UDP port {} (Ctrl-C to cancel)…",
-            ep.local_addr().map_err(|e| e.to_string())?.port()
+            "waiting for a pairing request on UDP port {port} (Ctrl-C to cancel)…\n\
+             on the other device run: mukiraflow-agent pair {}",
+            ctx.device_name
         );
-        loop {
+        let session = loop {
             let Some(inc) = ep.accept().await else {
                 return Err("endpoint closed".into());
             };
             match Endpoint::complete(inc, Mode::Pairing, &ctx.device_name, &reg).await {
-                Ok(s) => break (ep, s),
+                Ok(s) => break s,
                 Err(e) => eprintln!("ignored a connection attempt: {e}"),
             }
+        };
+        if let Some(d) = announce {
+            d.shutdown();
         }
+        (ep, session)
     } else {
         let target = target.ok_or("missing target")?;
         let addr = resolve(target).await?;
@@ -567,21 +731,55 @@ async fn remote_test_async(ctx: &Ctx, target: &str) -> Result<(), String> {
 pub async fn run_agent(
     ctx: Ctx,
     port: u16,
+    discovery: bool,
     timings: mf_input_core::Timings,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
     let ep = bind(&ctx, port)?;
+    let disc = if discovery {
+        match mf_network::Discovery::start(ctx.identity.fingerprint(), &ctx.device_name, Some(port))
+        {
+            Ok(d) => {
+                tracing::info!("announcing on the local network (mDNS)");
+                Some(std::sync::Arc::new(d))
+            }
+            Err(e) => {
+                tracing::warn!("LAN discovery unavailable, using stored addresses only: {e}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (cap_tx, cap_rx) = tokio::sync::mpsc::channel(1024);
     let (capture, injector) = crate::capture::start(cap_tx).await;
-    serve(ctx, ep, timings, capture, injector, cap_rx, shutdown).await;
+    let ipc = Some(mf_network::ipc::endpoint());
+    serve(
+        ctx,
+        ep,
+        disc.clone(),
+        ipc,
+        timings,
+        capture,
+        injector,
+        cap_rx,
+        shutdown,
+    )
+    .await;
+    if let Some(d) = disc {
+        d.shutdown();
+    }
     Ok(())
 }
 
 /// Run the engine and connection manager on a bound endpoint with the given
 /// capture and injection backends (tests pass scripted ones).
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     ctx: Ctx,
     ep: Endpoint,
+    disc: Option<std::sync::Arc<mf_network::Discovery>>,
+    ipc: Option<String>,
     timings: mf_input_core::Timings,
     capture: crate::capture::CaptureCtl,
     injector: Option<Box<dyn mf_platform::input::Injector>>,
@@ -612,9 +810,19 @@ pub async fn serve(
         }
     });
     let (stop_peers, peers_stop_rx) = watch::channel(false);
+    let ctx = Arc::new(ctx);
+    let ipc_task = ipc.map(|endpoint| {
+        let shared = crate::ipc::Shared {
+            ctx: ctx.clone(),
+            engine: engine_tx.clone(),
+            disc: disc.clone(),
+        };
+        tokio::spawn(crate::ipc::serve(shared, endpoint, stop_peers.subscribe()))
+    });
     let peers = tokio::spawn(crate::peers::run(
-        Arc::new(ctx),
+        ctx,
         ep.clone(),
+        disc,
         engine_tx,
         peers_stop_rx,
     ));
@@ -627,6 +835,9 @@ pub async fn serve(
     forwarder.abort();
     let _ = stop_peers.send(true);
     let _ = peers.await;
+    if let Some(t) = ipc_task {
+        let _ = t.await;
+    }
     ep.close();
     let _ = tokio::time::timeout(Duration::from_secs(1), ep.wait_idle()).await;
 }

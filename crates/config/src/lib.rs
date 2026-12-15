@@ -60,11 +60,19 @@ pub struct Config {
 pub struct NetworkConfig {
     /// UDP port the agent listens on for paired devices.
     pub port: u16,
+    /// Announce this device on the local network (mDNS) and find paired
+    /// devices there, so addresses need not be typed or kept up to date.
+    /// Announcing reveals the device name and key fingerprint to the LAN;
+    /// it grants nothing, because every connection still needs pairing.
+    pub discovery: bool,
 }
 
 impl Default for NetworkConfig {
     fn default() -> Self {
-        Self { port: 47800 }
+        Self {
+            port: 47800,
+            discovery: true,
+        }
     }
 }
 
