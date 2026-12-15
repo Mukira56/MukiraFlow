@@ -1049,6 +1049,7 @@ pub async fn serve(
     let (stop_peers, peers_stop_rx) = watch::channel(false);
     let ctx = Arc::new(ctx);
     let desk = Arc::new(crate::pairdesk::PairDesk::default());
+    let (quit_tx, mut quit_rx) = watch::channel(false);
     let ipc_task = ipc.map(|endpoint| {
         let shared = crate::ipc::Shared {
             ctx: ctx.clone(),
@@ -1056,6 +1057,7 @@ pub async fn serve(
             disc: disc.clone(),
             ep: ep.clone(),
             pair: desk.clone(),
+            quit: quit_tx.clone(),
         };
         tokio::spawn(crate::ipc::serve(shared, endpoint, stop_peers.subscribe()))
     });
@@ -1069,7 +1071,10 @@ pub async fn serve(
         peers_stop_rx,
     ));
 
-    shutdown.await;
+    tokio::select! {
+        _ = shutdown => {}
+        _ = quit_rx.changed() => {}
+    }
     // Engine first: it releases injected input and returns local control
     // while the links can still carry Revoke/Goodbye.
     let _ = stop_engine.send(());

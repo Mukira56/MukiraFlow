@@ -1,20 +1,39 @@
 # Installing MukiraFlow
 
-MukiraFlow runs as a small background program, the **agent**, on each computer. Download it from the
-[Releases page](https://github.com/Mukira56/MukiraFlow/releases). The desktop app is optional.
+MukiraFlow runs a small background program, the **agent**, on each computer, plus an optional desktop
+app to manage it. Downloads are public at
+[MukiraFlow-releases](https://github.com/Mukira56/MukiraFlow-releases/releases/latest), from
+v0.1.0-preview.2 on. v0.1.0-preview.1 is only in the private repository.
 
-## Requirements
+## The easy way: the desktop app (from v0.1.0-preview.2)
+
+The app includes the agent.
+
+* **Windows:** run `MukiraFlow-<version>-windows-x64-setup.exe`. No administrator rights are needed.
+  Then open MukiraFlow from the Start menu and choose **Start the agent**.
+* **Linux:** download `MukiraFlow-<version>-linux-x86_64.AppImage`, run `chmod +x` on it, and start it.
+  Choose **Start the agent**. To be controlled from another computer, do Linux step 2 below once.
+
+Then pair the computers in **Devices** (see [Pairing](#pairing)).
+
+**Updating:** **Check for updates** at the bottom of the app's sidebar downloads the new version,
+verifies its signature, installs it and restarts the app. If the running agent is older than the one
+inside the app, a banner offers **Update the agent**.
+
+## Agent only
+
+### Requirements
 
 | | Windows 10/11 (x64) | Linux (x86_64) |
 |---|---|---|
-| Download | `mukiraflow-agent-windows-x64.exe` | `mukiraflow-agent-linux-x86_64` (static, any distro) |
+| Download | `MukiraFlow-<version>-windows-x64-setup.exe` (app with agent), or `mukiraflow-agent-windows-x64.exe` | `MukiraFlow-<version>-linux-x86_64.AppImage` (app with agent), or `mukiraflow-agent-linux-x86_64` |
 | Extra packages | **None** from v0.1.0-preview.2 on. **v0.1.0-preview.1 only:** Microsoft Visual C++ Redistributable 2015–2022 (x64) | None |
 | Permissions | A normal user account. No administrator rights. | Write access to `/dev/uinput` (one-time setup below) to be controlled from another computer |
 | Network | Both computers on the same network; UDP port 47800, plus mDNS (UDP 5353) for finding each other by name | Same |
 
 Nothing else is needed: no Rust, Node, Python, drivers or runtime downloads.
 
-## Windows
+### Windows
 
 1. Download `mukiraflow-agent-windows-x64.exe` and `SHA256SUMS` from the release into a folder of your
    choice, e.g. `Downloads`.
@@ -40,7 +59,7 @@ Nothing else is needed: no Rust, Node, Python, drivers or runtime downloads.
    ```
    To remove it: `mukiraflow-agent uninstall`. Your pairings are kept.
 
-## Linux
+### Linux
 
 1. Download `mukiraflow-agent-linux-x86_64`. A downloaded file is never executable, so mark it and
    install it for your user:
@@ -92,9 +111,12 @@ when a step fails.
 
 1. Find the platform: on Windows `$env:PROCESSOR_ARCHITECTURE` (must be `AMD64`); on Linux `uname -m`
    (must be `x86_64`). Any other platform is not supported yet: say so and stop.
-2. Find the latest release: `gh release list -R Mukira56/MukiraFlow --limit 1`, or the Releases page.
-3. Download only that platform's agent and `SHA256SUMS` into a new, empty folder, e.g. with
-   `gh release download <tag> -R Mukira56/MukiraFlow -p '<asset>' -p SHA256SUMS -D <folder>`.
+2. Find the latest release: `gh release list -R Mukira56/MukiraFlow-releases --limit 1` (public, no
+   login needed), or the private `Mukira56/MukiraFlow` for v0.1.0-preview.1.
+3. Download into a new, empty folder, e.g. with
+   `gh release download <tag> -R Mukira56/MukiraFlow-releases -p '<asset>' -p SHA256SUMS -D <folder>`.
+   Prefer the app (`MukiraFlow-*-setup.exe` / `MukiraFlow-*.AppImage`) when the user works at a
+   desktop; it includes the agent and updates itself. Use the bare agent on servers or when asked.
 4. Verify the hash (`Get-FileHash` on Windows, `sha256sum -c --ignore-missing SHA256SUMS` on Linux).
    If it does not match, stop and do not run the file.
 5. Windows, tag `v0.1.0-preview.1` only: if `--version` fails with `VCRUNTIME140.dll`, ask the user before

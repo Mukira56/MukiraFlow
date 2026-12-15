@@ -57,6 +57,7 @@ pub enum Request {
         accept: bool,
     },
     PairState,
+    Quit,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

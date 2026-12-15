@@ -10,6 +10,7 @@ use serde::Serialize;
 struct AppInfo {
     version: &'static str,
     protocol: String,
+    bundled_agent: bool,
 }
 
 #[tauri::command]
@@ -17,7 +18,115 @@ fn app_info() -> AppInfo {
     AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         protocol: mf_protocol::version::CURRENT.to_string(),
+        bundled_agent: bundled_agent_path().is_some(),
     }
+}
+
+fn bundled_agent_path() -> Option<std::path::PathBuf> {
+    let name = if cfg!(windows) {
+        "mukiraflow-agent.exe"
+    } else {
+        "mukiraflow-agent"
+    };
+    let path = std::env::current_exe().ok()?.parent()?.join(name);
+    path.is_file().then_some(path)
+}
+
+fn stop_old_agent() {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("taskkill");
+        c.args(["/F", "/IM", "mukiraflow-agent.exe"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("pkill");
+        c.args(["-TERM", "-f", "mukiraflow-agent run"]);
+        c
+    };
+    let _ = cmd.output();
+}
+
+#[derive(Debug, Serialize)]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle) -> Result<Option<UpdateInfo>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(update.map(|u| UpdateInfo {
+        version: u.version.clone(),
+        notes: u.body.clone(),
+    }))
+}
+
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("this is already the latest version")?;
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart()
+}
+
+#[tauri::command]
+async fn start_bundled_agent() -> Result<serde_json::Value, AgentError> {
+    let failed = |message: String| AgentError {
+        kind: "failed",
+        message,
+    };
+    let path = bundled_agent_path()
+        .ok_or_else(|| failed("this copy of the app does not include the agent".into()))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if mf_ipc::request(&Request::Status).is_ok() {
+            if let Err(IpcError::Agent(_)) = mf_ipc::request(&Request::Quit) {
+                stop_old_agent();
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while mf_ipc::request(&Request::Status).is_ok() {
+                if std::time::Instant::now() > deadline {
+                    return Err(failed("the running agent did not stop".into()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+        let out = std::process::Command::new(&path)
+            .arg("install")
+            .output()
+            .map_err(|e| failed(format!("could not run {}: {e}", path.display())))?;
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+            return Err(failed(if err.is_empty() {
+                "the agent could not be installed".into()
+            } else {
+                err
+            }));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while mf_ipc::request(&Request::Status).is_err() {
+            if std::time::Instant::now() > deadline {
+                return Err(failed("the agent was installed but did not start".into()));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        Ok(serde_json::Value::Null)
+    })
+    .await
+    .map_err(|e| failed(e.to_string()))?
 }
 
 /// Probing touches the filesystem and Win32, so it runs off the UI thread.
@@ -113,6 +222,7 @@ async fn take_back_control() -> Result<serde_json::Value, AgentError> {
 pub fn run() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             app_info,
             environment_report,
@@ -124,6 +234,9 @@ pub fn run() {
             pair_listen,
             pair_with,
             pair_decide,
+            check_update,
+            install_update,
+            start_bundled_agent,
             take_back_control
         ])
         .run(tauri::generate_context!());
