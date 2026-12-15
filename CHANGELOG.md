@@ -4,6 +4,12 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Changed — two-way control from Linux
+- On Linux, sharing this computer's keyboard and mouse through the XDG InputCapture portal is now on by
+  default. Before, it was opt-in with `MUKIRAFLOW_CAPTURE=portal`. Set `MUKIRAFLOW_CAPTURE=off` to turn
+  it off. Verified on KDE Plasma 6.3 Wayland: Parrot took control of a paired Windows laptop across the
+  screen edge.
+
 ### Added — updates
 - **Check for updates** in the desktop app. It reads a signed feed from the public
   `Mukira56/MukiraFlow-releases` repository, verifies the update's signature

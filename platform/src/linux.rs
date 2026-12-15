@@ -177,7 +177,7 @@ pub fn findings(r: &LinuxReport) -> Vec<Finding> {
         DisplayServer::Wayland => f.push(Finding::new(
             Severity::Info,
             "linux.wayland",
-            "Wayland session. Injection uses uinput (validated on KDE Plasma 6.3). Sharing this machine's keyboard and mouse uses the XDG InputCapture portal (experimental: MUKIRAFLOW_CAPTURE=portal).",
+            "Wayland session. Injection uses uinput (validated on KDE Plasma 6.3). Sharing this machine's keyboard and mouse uses the XDG InputCapture portal (verified on KDE Plasma 6.3; MUKIRAFLOW_CAPTURE=off turns it off).",
         )),
         DisplayServer::X11 => f.push(Finding::new(
             Severity::Info,
