@@ -39,12 +39,12 @@ not yet built · **[open]** needs hardware evidence before deciding.
 | `crates/input-core` | `mf-input-core` | implemented (logic only) | Ownership state machine, receiver filtering, held-input tracking |
 | `crates/config` | `mf-config` | implemented | Validated TOML config, atomic save, platform paths |
 | `crates/diagnostics` | `mf-diagnostics` | implemented | Structured logging, lock-free latency histograms |
+| `crates/network` | `mf-network` | implemented (no discovery/IPC) | Device identity, pinned-key QUIC, pairing (SAS), device registry |
 | `platform` | `mf-platform` | implemented (probe only) | OS integration. M1: read-only environment probe |
-| `services/agent` | `mukiraflow-agent` | implemented (lifecycle) | Background agent binary |
+| `services/agent` | `mukiraflow-agent` | implemented (lifecycle, networking CLI) | Background agent binary |
 | `apps/desktop/src-tauri` | `mukiraflow-desktop` | implemented (shell) | Desktop UI backend |
 
-Planned crates are added when their milestone starts, not before: `network`
-(QUIC/pairing, M2), `screen` (topology and mapping, M4), `clipboard` (M5),
+Planned crates are added when their milestone starts, not before: `screen` (topology and mapping, M4), `clipboard` (M5),
 `transfer` (M6). Empty crates would be placeholders, which the project rules
 forbid.
 

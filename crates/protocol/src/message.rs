@@ -48,6 +48,12 @@ pub enum ControlMessage {
     },
     /// Orderly shutdown of the connection.
     Goodbye,
+    /// Pairing only: the local user confirmed that the 6-digit code shown on
+    /// both devices matches. Each side records the peer as paired only after
+    /// sending *and* receiving this.
+    PairingConfirmed,
+    /// Pairing only: the local user rejected the code or cancelled.
+    PairingRejected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
