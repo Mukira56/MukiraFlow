@@ -45,14 +45,14 @@ const BUS_VIRTUAL: u16 = 0x06;
 const ABS_MAX: i32 = 65535;
 
 // ioctl request numbers: _IOW('U', nr, size) = 1<<30 | size<<16 | 'U'<<8 | nr.
-const UI_DEV_CREATE: libc::c_ulong = 0x5501;
-const UI_DEV_DESTROY: libc::c_ulong = 0x5502;
-const UI_DEV_SETUP: libc::c_ulong = 0x405c_5503;
-const UI_ABS_SETUP: libc::c_ulong = 0x401c_5504;
-const UI_SET_EVBIT: libc::c_ulong = 0x4004_5564;
-const UI_SET_KEYBIT: libc::c_ulong = 0x4004_5565;
-const UI_SET_RELBIT: libc::c_ulong = 0x4004_5566;
-const UI_SET_ABSBIT: libc::c_ulong = 0x4004_5567;
+const UI_DEV_CREATE: libc::Ioctl = 0x5501;
+const UI_DEV_DESTROY: libc::Ioctl = 0x5502;
+const UI_DEV_SETUP: libc::Ioctl = 0x405c_5503;
+const UI_ABS_SETUP: libc::Ioctl = 0x401c_5504;
+const UI_SET_EVBIT: libc::Ioctl = 0x4004_5564;
+const UI_SET_KEYBIT: libc::Ioctl = 0x4004_5565;
+const UI_SET_RELBIT: libc::Ioctl = 0x4004_5566;
+const UI_SET_ABSBIT: libc::Ioctl = 0x4004_5567;
 
 #[repr(C)]
 struct InputId {
@@ -115,7 +115,7 @@ impl Device {
         })
     }
 
-    fn ioctl_int(&self, req: libc::c_ulong, arg: u16) -> io::Result<()> {
+    fn ioctl_int(&self, req: libc::Ioctl, arg: u16) -> io::Result<()> {
         // SAFETY: `fd` is an open uinput descriptor owned by `self.file`;
         // the UI_SET_*BIT requests take an int by value.
         let r = unsafe { libc::ioctl(self.file.as_raw_fd(), req, libc::c_int::from(arg)) };
@@ -126,7 +126,7 @@ impl Device {
         }
     }
 
-    fn ioctl_ptr<T>(&self, req: libc::c_ulong, arg: &T) -> io::Result<()> {
+    fn ioctl_ptr<T>(&self, req: libc::Ioctl, arg: &T) -> io::Result<()> {
         // SAFETY: `req` is one of UI_DEV_SETUP / UI_ABS_SETUP whose argument
         // type matches `T` (sizes checked at compile time above); the kernel
         // only reads `size_of::<T>()` bytes from the valid reference.
