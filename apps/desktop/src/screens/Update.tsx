@@ -67,7 +67,7 @@ export function UpdateControl() {
     case "error":
       return (
         <div className="update-line bad" role="alert">
-          <span title={s.message}>Could not check for updates.</span>{" "}
+          <span>Could not check for updates: {s.message}</span>{" "}
           <button className="text-btn update-btn" onClick={() => void check()}>
             Try again
           </button>
