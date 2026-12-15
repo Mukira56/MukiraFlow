@@ -2004,8 +2004,12 @@ name = "mf-platform"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "mf-input-core",
+ "mf-protocol",
  "serde",
  "serde_json",
+ "tokio",
+ "tracing",
  "windows-sys 0.59.0",
 ]
 
@@ -2091,6 +2095,7 @@ dependencies = [
  "mf-platform",
  "mf-protocol",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]

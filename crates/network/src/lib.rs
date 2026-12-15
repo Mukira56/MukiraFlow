@@ -19,4 +19,7 @@ pub mod verify;
 pub use identity::{Fingerprint, Identity};
 pub use pairing::{PairOutcome, PairingCandidate};
 pub use registry::{Registry, Trust};
-pub use transport::{Endpoint, Mode, NetError, PeerInfo, Session};
+pub use transport::{
+    ControlReceiver, ControlSender, Endpoint, InputReceiver, InputSender, Link, Mode, NetError,
+    PeerInfo, Session,
+};

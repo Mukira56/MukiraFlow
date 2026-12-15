@@ -7,6 +7,10 @@
 //!   `Disconnected`).
 //! * [`controlled::ControlledSide`] — the receiver side: grant arbitration,
 //!   epoch/sequence filtering of incoming input, and the liveness watchdog.
+//! * [`keymap`] — key identity between HID usages, evdev codes and Windows
+//!   scan codes.
+//! * [`layout`] — screen edges: where the pointer enters a peer's screen,
+//!   the controller's model of the remote cursor, and when it comes back.
 //!
 //! Everything here is pure, synchronous logic. Time is passed in explicitly
 //! so the state machines are deterministic under test. No allocation happens
@@ -17,6 +21,8 @@
 
 pub mod controlled;
 pub mod held;
+pub mod keymap;
+pub mod layout;
 pub mod ownership;
 
 use std::time::Duration;

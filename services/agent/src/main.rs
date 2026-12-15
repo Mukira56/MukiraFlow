@@ -12,7 +12,12 @@
 
 use std::process::ExitCode;
 
+mod capture;
+#[cfg(test)]
+mod e2e_tests;
+mod engine;
 mod net;
+mod peers;
 
 use mf_config::{Config, Paths};
 use mf_diagnostics::{LogSettings, init_logging};
@@ -34,8 +39,12 @@ commands:
   devices        list paired and revoked devices
   revoke <fingerprint-prefix>
                  stop trusting a paired device
+  layout <fingerprint-prefix> <left|right|above|below|none>
+                 say where a paired device's screen is
   ping <host[:port]> [count]
                  authenticated round-trip test to a paired device
+  remote-test <host[:port]>
+                 move a paired device's pointer in a square (no clicks/keys)
   --version      print version information";
 
 fn main() -> ExitCode {
@@ -52,6 +61,7 @@ fn main() -> ExitCode {
         ["identity"] => with_net(net::identity),
         ["devices"] => with_net(net::devices),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
+        ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),
         ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
         ["pair", "--listen", port] => match port.parse() {
             Ok(p) => with_net(|c| net::pair(c, Some(p), None)),
@@ -59,6 +69,7 @@ fn main() -> ExitCode {
         },
         ["pair", target] => with_net(|c| net::pair(c, None, Some(target))),
         ["ping", target] => with_net(|c| net::ping(c, target, 10)),
+        ["remote-test", target] => with_net(|c| net::remote_test(c, target)),
         ["ping", target, n] => match n.parse() {
             Ok(n) if n > 0 => with_net(|c| net::ping(c, target, n)),
             _ => usage_error(),
@@ -180,7 +191,12 @@ fn run() -> ExitCode {
             Err(e) => tracing::error!(error = %e, "signal handling failed; stopping"),
         }
     };
-    match rt.block_on(net::listen(&ctx, cfg.network.port, shutdown)) {
+    match rt.block_on(net::run_agent(
+        ctx,
+        cfg.network.port,
+        timings(&cfg),
+        shutdown,
+    )) {
         Ok(()) => {
             tracing::info!("agent stopped cleanly");
             ExitCode::SUCCESS

@@ -135,7 +135,14 @@ controller                         receiver
 0 `Hello(Hello)` · 1 `VersionSelected(ProtocolVersion)` · 2 `Grant{epoch, entry}` ·
 3 `GrantAccepted{epoch}` · 4 `GrantRejected{epoch, reason}` · 5 `Revoke{epoch}` ·
 6 `Heartbeat{sent_micros}` · 7 `HeartbeatAck{echoed_micros}` · 8 `Goodbye` ·
-9 `PairingConfirmed` · 10 `PairingRejected`
+9 `PairingConfirmed` · 10 `PairingRejected` · 11 `Screen(Rect)`
+
+`Screen(Rect{x, y, w, h})` is sent by each side right after the handshake:
+the sender's desktop bounding box in its own injection coordinates
+(Windows: physical pixels of the virtual screen; Linux: compositor logical
+pixels). The controller maps positions onto it and never crosses to a peer
+whose screen it has not received. Validation: `1 ≤ w, h ≤ 65536`,
+`|x|, |y| ≤ 65536`.
 
 ### InputEvent
 0 `Button{button, pressed, at}` · 1 `Wheel{dx, dy}` (1/120 detent) ·

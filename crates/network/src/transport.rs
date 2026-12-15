@@ -303,14 +303,16 @@ async fn finish(
 ) -> Result<Session, NetError> {
     match tokio::time::timeout(HANDSHAKE_TIMEOUT, fut).await {
         Ok(Ok((control, (version, peer_name)))) => Ok(Session {
-            conn,
+            link: Link {
+                conn,
+                bad_datagrams: Arc::new(AtomicU64::new(0)),
+            },
             control,
             peer: PeerInfo {
                 fingerprint: peer_fp,
                 name: peer_name,
                 version,
             },
-            bad_datagrams: Arc::new(AtomicU64::new(0)),
         }),
         Ok(Err(e)) => {
             let code = match e {
@@ -473,6 +475,44 @@ impl Control {
     pub async fn recv(&mut self) -> Result<Option<ControlMessage>, NetError> {
         self.reader.next().await
     }
+
+    /// Split into independently owned halves (for a writer and a reader task).
+    pub fn split(self) -> (ControlSender, ControlReceiver) {
+        (
+            ControlSender {
+                send: self.send,
+                out: self.out,
+            },
+            ControlReceiver {
+                reader: self.reader,
+            },
+        )
+    }
+}
+
+/// Write half of the control stream.
+#[derive(Debug)]
+pub struct ControlSender {
+    send: quinn::SendStream,
+    out: Vec<u8>,
+}
+
+impl ControlSender {
+    pub async fn send(&mut self, msg: &ControlMessage) -> Result<(), NetError> {
+        write_frame(&mut self.send, &mut self.out, msg, FrameLimit::CONTROL).await
+    }
+}
+
+/// Read half of the control stream.
+#[derive(Debug)]
+pub struct ControlReceiver {
+    reader: FrameReader,
+}
+
+impl ControlReceiver {
+    pub async fn recv(&mut self) -> Result<Option<ControlMessage>, NetError> {
+        self.reader.next().await
+    }
 }
 
 async fn write_frame<T: Serialize>(
@@ -499,23 +539,114 @@ pub struct PeerInfo {
 /// An authenticated, version-negotiated connection to a peer.
 #[derive(Debug)]
 pub struct Session {
-    conn: quinn::Connection,
+    link: Link,
     pub control: Control,
     pub peer: PeerInfo,
-    bad_datagrams: Arc<AtomicU64>,
 }
 
 impl Session {
-    pub fn connection(&self) -> &quinn::Connection {
-        &self.conn
+    pub fn link(&self) -> &Link {
+        &self.link
     }
 
+    pub fn connection(&self) -> &quinn::Connection {
+        &self.link.conn
+    }
+
+    pub fn remote_address(&self) -> SocketAddr {
+        self.link.remote_address()
+    }
+
+    pub fn rtt(&self) -> Duration {
+        self.link.rtt()
+    }
+
+    pub async fn open_input(&self) -> Result<InputSender, NetError> {
+        self.link.open_input().await
+    }
+
+    pub async fn accept_input(&self) -> Result<InputReceiver, NetError> {
+        self.link.accept_input().await
+    }
+
+    pub fn send_motion(&self, m: &MotionDatagram) -> Result<(), NetError> {
+        self.link.send_motion(m)
+    }
+
+    pub async fn recv_motion(&self) -> Result<MotionDatagram, NetError> {
+        self.link.recv_motion().await
+    }
+
+    pub fn bad_datagrams(&self) -> u64 {
+        self.link.bad_datagrams()
+    }
+
+    /// Orderly close: Goodbye on the control stream, then a QUIC close.
+    ///
+    /// A QUIC close discards unsent stream data, so wait (briefly) for the
+    /// peer to acknowledge the Goodbye before closing.
+    pub async fn close(mut self) {
+        let _ = self.control.send(&ControlMessage::Goodbye).await;
+        if self.control.send.finish().is_ok() {
+            let _ =
+                tokio::time::timeout(Duration::from_millis(500), self.control.send.stopped()).await;
+        }
+        self.link.close_with(close::NORMAL, b"bye");
+    }
+
+    pub fn close_with(&self, code: u32, reason: &[u8]) {
+        self.link.close_with(code, reason);
+    }
+
+    pub async fn closed(&self) -> quinn::ConnectionError {
+        self.link.closed().await
+    }
+
+    /// TLS exporter (RFC 8446 §7.5), used for the pairing SAS.
+    pub fn export_keying_material(
+        &self,
+        out: &mut [u8],
+        label: &[u8],
+        context: &[u8],
+    ) -> Result<(), NetError> {
+        self.link
+            .conn
+            .export_keying_material(out, label, context)
+            .map_err(|_| NetError::Protocol("keying material export failed".into()))
+    }
+
+    /// Take the session apart so separate tasks can own each piece.
+    pub fn split(self) -> (Link, PeerInfo, ControlSender, ControlReceiver) {
+        let (tx, rx) = self.control.split();
+        (self.link, self.peer, tx, rx)
+    }
+}
+
+/// Cheap, cloneable handle to the connection: input stream setup, motion
+/// datagrams and lifecycle.
+#[derive(Debug, Clone)]
+pub struct Link {
+    conn: quinn::Connection,
+    bad_datagrams: Arc<AtomicU64>,
+}
+
+impl Link {
     pub fn remote_address(&self) -> SocketAddr {
         self.conn.remote_address()
     }
 
     pub fn rtt(&self) -> Duration {
         self.conn.rtt()
+    }
+
+    /// Unique for the lifetime of the endpoint; tells a replaced connection
+    /// from its successor.
+    pub fn stable_id(&self) -> usize {
+        self.conn.stable_id()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.conn.close_reason().is_some()
     }
 
     /// Controller side: open the input stream.
@@ -563,7 +694,7 @@ impl Session {
     }
 
     /// Next well-formed motion datagram. Malformed ones are counted
-    /// ([`Session::bad_datagrams`]) and skipped.
+    /// ([`Link::bad_datagrams`]) and skipped.
     pub async fn recv_motion(&self) -> Result<MotionDatagram, NetError> {
         loop {
             let d = self.conn.read_datagram().await?;
@@ -580,39 +711,12 @@ impl Session {
         self.bad_datagrams.load(Ordering::Relaxed)
     }
 
-    /// Orderly close: Goodbye on the control stream, then a QUIC close.
-    ///
-    /// A QUIC close discards unsent stream data, so wait (briefly) for the
-    /// peer to acknowledge the Goodbye before closing.
-    pub async fn close(mut self) {
-        let _ = self.control.send(&ControlMessage::Goodbye).await;
-        if self.control.send.finish().is_ok() {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(500), self.control.send.stopped()).await;
-        }
-        self.conn.close(close::NORMAL.into(), b"bye");
-    }
-
-    /// Close with a specific application code.
     pub fn close_with(&self, code: u32, reason: &[u8]) {
         self.conn.close(code.into(), reason);
     }
 
-    /// The peer's close or loss of the connection.
     pub async fn closed(&self) -> quinn::ConnectionError {
         self.conn.closed().await
-    }
-
-    /// TLS exporter (RFC 8446 §7.5), used for the pairing SAS.
-    pub fn export_keying_material(
-        &self,
-        out: &mut [u8],
-        label: &[u8],
-        context: &[u8],
-    ) -> Result<(), NetError> {
-        self.conn
-            .export_keying_material(out, label, context)
-            .map_err(|_| NetError::Protocol("keying material export failed".into()))
     }
 }
 

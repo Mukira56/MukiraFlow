@@ -64,6 +64,10 @@ impl PairingCandidate {
         self.session.peer.fingerprint
     }
 
+    pub fn remote_address(&self) -> std::net::SocketAddr {
+        self.session.remote_address()
+    }
+
     /// Send the local decision and wait for the peer's.
     pub async fn finish(mut self, accept: bool) -> Result<PairOutcome, NetError> {
         if !accept {

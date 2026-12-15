@@ -4,6 +4,39 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 3 (input sharing, part 1)
+- **Receiver path on Linux, verified on real hardware.** A uinput virtual
+  absolute pointer and keyboard, sized to the desktop detected from
+  `kscreen-doctor` (KDE, logical pixels) or `xrandr`. Positions land on the
+  exact pixel under KWin/Wayland.
+- **Windows capture and injection** (low-level hooks + `SendInput` with scan
+  codes). Compiled and linted in CI; not yet run on a Windows machine.
+- **Input engine** in the agent: one task owns the ownership machine (our
+  input) and the receiver state (a peer's input). It handles edge
+  handoff, the remote-cursor model, ordered key/button/wheel forwarding,
+  heartbeats, the watchdog and emergency release.
+- **Connection manager**: accepts paired devices, re-dials known ones with
+  backoff (1–30 s), learns addresses, and applies layout changes without a
+  restart.
+- `mf-input-core`: `keymap` (HID ↔ evdev ↔ Windows scan codes) and `layout`
+  (edge entry/return mapping, remote cursor).
+- Protocol: `Rect`, `Side`, `ControlMessage::Screen` (11).
+- Agent: `layout <device> <side>`; `pair` now records the peer's address and
+  asks where its screen is; `remote-test <host>` drives a peer's pointer
+  (diagnostic; no clicks or keys).
+- End-to-end tests: two full agents over loopback QUIC with scripted capture.
+
+### Fixed (Milestone 3, found on hardware)
+- A uinput move to the same raw value as the previous one was dropped by the
+  kernel. After the physical mouse moved, a remote click could land in the
+  wrong place. Repeated values are now nudged within the frame.
+- Absolute positions were off by one pixel: we used `(W−1)/65535` instead of
+  libinput's `W/65536`.
+- Smooth-scroll deltas smaller than one notch never produced legacy wheel
+  events; they now accumulate.
+- A key held down by the controller was re-injected as a fresh press, not
+  as an evdev auto-repeat.
+
 ### Added — Milestone 2 (networking, part 1)
 - `mf-network`: long-term Ed25519 device identity (DPAPI on Windows, a 0600
   file on Linux; a loose-permission key file is refused), pinned-key mutual

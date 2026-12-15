@@ -41,6 +41,98 @@ impl Point {
     }
 }
 
+/// An axis-aligned rectangle: a machine's desktop bounding box in its own
+/// injection coordinate space (Windows: physical pixels of the virtual
+/// screen; Linux: compositor logical pixels).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+impl Rect {
+    /// Largest accepted dimension: beyond any real desktop, small enough
+    /// that edge arithmetic cannot overflow.
+    pub const MAX_DIM: i32 = 1 << 16;
+
+    pub const fn new(x: i32, y: i32, w: i32, h: i32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    /// Last column inside the rectangle.
+    pub const fn right(&self) -> i32 {
+        self.x + self.w - 1
+    }
+
+    /// Last row inside the rectangle.
+    pub const fn bottom(&self) -> i32 {
+        self.y + self.h - 1
+    }
+
+    pub fn contains(&self, p: Point) -> bool {
+        p.x >= self.x && p.x <= self.right() && p.y >= self.y && p.y <= self.bottom()
+    }
+
+    /// Semantic validation applied after decoding untrusted input.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let ok_dim = |v: i32| (1..=Self::MAX_DIM).contains(&v);
+        let ok_pos = |v: i32| (-Self::MAX_DIM..=Self::MAX_DIM).contains(&v);
+        if ok_dim(self.w) && ok_dim(self.h) && ok_pos(self.x) && ok_pos(self.y) {
+            Ok(())
+        } else {
+            Err("screen rectangle out of range")
+        }
+    }
+}
+
+/// Where a peer's screen sits relative to this machine's screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Left, Side::Right, Side::Above, Side::Below];
+
+    pub fn opposite(self) -> Side {
+        match self {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Above => Side::Below,
+            Side::Below => Side::Above,
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Side> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" | "l" => Some(Side::Left),
+            "right" | "r" => Some(Side::Right),
+            "above" | "top" | "up" | "a" => Some(Side::Above),
+            "below" | "bottom" | "down" | "b" => Some(Side::Below),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Side::Left => "left",
+            Side::Right => "right",
+            Side::Above => "above",
+            Side::Below => "below",
+        }
+    }
+
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Side::Left | Side::Right)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseButton {
     Left,
@@ -118,6 +210,27 @@ mod tests {
         assert!(!HidUsage(0xE8).is_valid());
         assert!(HidUsage::LEFT_SHIFT.is_modifier());
         assert!(!HidUsage(0x29).is_modifier()); // Escape
+    }
+
+    #[test]
+    fn side_parse_roundtrip() {
+        for s in Side::ALL {
+            assert_eq!(Side::parse(s.as_str()), Some(s));
+            assert_eq!(s.opposite().opposite(), s);
+        }
+        assert_eq!(Side::parse(" Top "), Some(Side::Above));
+        assert_eq!(Side::parse("sideways"), None);
+    }
+
+    #[test]
+    fn rect_validation_and_edges() {
+        let r = Rect::new(0, 0, 1920, 1080);
+        assert!(r.validate().is_ok());
+        assert_eq!((r.right(), r.bottom()), (1919, 1079));
+        assert!(r.contains(Point::new(1919, 0)) && !r.contains(Point::new(1920, 0)));
+        assert!(Rect::new(0, 0, 0, 1080).validate().is_err());
+        assert!(Rect::new(i32::MIN, 0, 10, 10).validate().is_err());
+        assert!(Rect::new(0, 0, i32::MAX, 10).validate().is_err());
     }
 
     #[test]

@@ -35,7 +35,7 @@ read-only checks of the desktop and portal versions.
 | Network | Wi-Fi (`wlp2s0`) up, IPv4 /24; wired interface down |
 | Root | no (desktop user) |
 | `input` group | **not a member** |
-| `/dev/uinput` | exists, `crw------- root root`: **permission denied** |
+| `/dev/uinput` | exists, `crw------- root root`: **permission denied** at probe time. Fixed the same day with the `uaccess` udev rule (BUILDING_LINUX.md); now writable by the logged-in user through an ACL. |
 | Event devices | all `root:input 0660`, so all **permission denied**. Keyboard: `event0` (AT Translated Set 2). Pointers: `event4` (PS/2 mouse), `event5` (Synaptics touchpad), `event19` (USB optical mouse) |
 | Clipboard tools | `xclip` only. **No `wl-clipboard`**, so native Wayland clients are not reachable through command-line tools |
 | Portals | `xdg-desktop-portal` 1.20.3 with `xdg-desktop-portal-kde` 6.3.5. The session bus exposes **`org.freedesktop.portal.InputCapture`** and **`org.freedesktop.portal.RemoteDesktop`** |
