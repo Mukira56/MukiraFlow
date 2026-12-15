@@ -1,0 +1,23 @@
+[package]
+name = "mukiraflow-desktop"
+description = "MukiraFlow desktop interface (Tauri 2). Never on the input path."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mukiraflow_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde.workspace = true
+mf-platform.workspace = true
+mf-protocol.workspace = true
+
+[lints]
+workspace = true

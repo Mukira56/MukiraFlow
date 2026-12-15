@@ -1,0 +1,262 @@
+//! MukiraFlow background agent.
+//!
+//! Milestone 1 scope — what this binary actually does today:
+//! * `run`: load and validate configuration, start structured logging,
+//!   probe the environment and log findings, then wait for Ctrl-C / SIGTERM
+//!   and shut down cleanly. No networking or input handling yet.
+//! * `probe [--json]`: print the environment report and exit with status 2
+//!   if any blocker was found.
+//! * `paths`: print the config and log locations.
+
+use std::process::ExitCode;
+
+use mf_config::{Config, Paths};
+use mf_diagnostics::{LogSettings, init_logging};
+use mf_input_core::Timings;
+use mf_platform::{EnvironmentReport, Severity};
+
+const USAGE: &str = "\
+usage: mukiraflow-agent <command>
+
+commands:
+  run            start the agent (foreground)
+  probe [--json] report environment readiness; exit 2 if blockers found
+  paths          show configuration and log locations
+  --version      print version information";
+
+fn main() -> ExitCode {
+    #[cfg(windows)]
+    mf_platform::windows::enable_per_monitor_dpi_awareness();
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["run"] => run(),
+        ["probe"] => probe(false),
+        ["probe", "--json"] => probe(true),
+        ["paths"] => paths(),
+        ["--version"] | ["-V"] => {
+            println!(
+                "mukiraflow-agent {} (protocol {})",
+                env!("CARGO_PKG_VERSION"),
+                mf_protocol::version::CURRENT
+            );
+            ExitCode::SUCCESS
+        }
+        ["--help"] | ["-h"] | ["help"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(64)
+        }
+    }
+}
+
+fn timings(cfg: &Config) -> Timings {
+    Timings {
+        transition_timeout: cfg.input.transition_timeout(),
+        recovery_timeout: cfg.input.recovery_timeout(),
+        heartbeat_interval: cfg.input.heartbeat_interval(),
+        watchdog_timeout: cfg.input.watchdog_timeout(),
+    }
+}
+
+fn run() -> ExitCode {
+    let paths = match Paths::discover() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cfg = match Config::load(&paths.config_file()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let _log = match init_logging(&LogSettings {
+        level: cfg.logging.level.as_str().to_owned(),
+        file_dir: cfg.logging.to_file.then(|| paths.log_dir()),
+        file_prefix: "agent".into(),
+        max_files: cfg.logging.max_files.into(),
+    }) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let name = if cfg.device.name.is_empty() {
+        mf_platform::hostname().unwrap_or_else(|| "unnamed".into())
+    } else {
+        cfg.device.name.clone()
+    };
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        protocol = %mf_protocol::version::CURRENT,
+        device = %name,
+        config = %paths.config_file().display(),
+        "agent starting"
+    );
+    tracing::debug!(timings = ?timings(&cfg), "input timings");
+
+    let report = mf_platform::probe();
+    for f in &report.findings {
+        match f.severity {
+            Severity::Blocker => tracing::error!(code = f.code, "{}", f.message),
+            Severity::Warning => tracing::warn!(code = f.code, "{}", f.message),
+            Severity::Info => tracing::info!(code = f.code, "{}", f.message),
+        }
+    }
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            tracing::error!(error = %e, "failed to start async runtime");
+            return ExitCode::FAILURE;
+        }
+    };
+    let outcome = rt.block_on(shutdown_signal());
+    match outcome {
+        Ok(signal) => {
+            tracing::info!(signal, "shutdown requested; agent stopped cleanly");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "signal handling failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Resolve when the process is asked to stop.
+async fn shutdown_signal() -> std::io::Result<&'static str> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut term = signal(SignalKind::terminate())?;
+        tokio::select! {
+            r = tokio::signal::ctrl_c() => r.map(|()| "SIGINT"),
+            _ = term.recv() => Ok("SIGTERM"),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await.map(|()| "ctrl-c")
+    }
+}
+
+fn probe(json: bool) -> ExitCode {
+    let report = mf_platform::probe();
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        print_report(&report);
+    }
+    if report
+        .findings
+        .iter()
+        .any(|f| f.severity == Severity::Blocker)
+    {
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+fn print_report(r: &EnvironmentReport) {
+    println!("MukiraFlow environment probe");
+    println!(
+        "  host      {} ({} / {})",
+        r.hostname.as_deref().unwrap_or("?"),
+        r.os,
+        r.arch
+    );
+    if let Some(l) = &r.linux {
+        let opt = |o: &Option<String>| o.clone().unwrap_or_else(|| "-".into());
+        println!("  distro    {}", opt(&l.distro));
+        println!("  kernel    {}", opt(&l.kernel));
+        println!(
+            "  display   {:?} (XDG_SESSION_TYPE={}, WAYLAND_DISPLAY={}, DISPLAY={})",
+            l.display_server,
+            opt(&l.session_type),
+            opt(&l.wayland_display),
+            opt(&l.x11_display)
+        );
+        println!("  desktop   {}", opt(&l.desktop));
+        println!("  root      {}", l.is_root);
+        println!("  input grp {}", l.in_input_group);
+        println!("  uinput    {:?}", l.uinput);
+        println!("  clipboard {:?}", l.clipboard_tools);
+        println!("  devices:");
+        for d in &l.input_devices {
+            println!(
+                "    {:<9} {:<18} {:<18} {}",
+                format!("{:?}", d.kind),
+                d.node.as_deref().unwrap_or("-"),
+                format!("{:?}", d.access),
+                d.name
+            );
+        }
+    }
+    if let Some(w) = &r.windows {
+        println!(
+            "  windows   {} {} build {}.{}",
+            w.product.as_deref().unwrap_or("?"),
+            w.display_version.as_deref().unwrap_or(""),
+            w.build.map_or("?".into(), |b| b.to_string()),
+            w.ubr.map_or("?".into(), |b| b.to_string())
+        );
+        println!("  integrity {:?}", w.integrity);
+        println!("  rdp       {}", w.remote_session);
+        println!("  dpi-aware {}", w.per_monitor_dpi_aware);
+        println!("  monitors:");
+        for m in &w.monitors {
+            println!(
+                "    {} {}x{} at ({},{}) dpi={} {}",
+                m.device,
+                m.width,
+                m.height,
+                m.x,
+                m.y,
+                m.dpi.map_or("?".into(), |d| d.to_string()),
+                if m.primary { "primary" } else { "" }
+            );
+        }
+    }
+    println!("findings:");
+    if r.findings.is_empty() {
+        println!("  none");
+    }
+    for f in &r.findings {
+        println!("  [{:?}] {}: {}", f.severity, f.code, f.message);
+    }
+}
+
+fn paths() -> ExitCode {
+    match Paths::discover() {
+        Ok(p) => {
+            println!("config file: {}", p.config_file().display());
+            println!("log dir:     {}", p.log_dir().display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

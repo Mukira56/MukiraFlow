@@ -1,0 +1,16 @@
+[package]
+name = "mf-input-core"
+description = "Platform-independent input ownership state machines and held-input tracking."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mf-protocol.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

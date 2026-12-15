@@ -1,0 +1,14 @@
+/target/
+**/node_modules/
+apps/desktop/dist/
+apps/desktop/src-tauri/gen/schemas/
+*.log
+.env
+.env.*
+# Device identity material must never be committed.
+*.key
+*.pem
+*.p12
+.DS_Store
+.vscode/
+.idea/
