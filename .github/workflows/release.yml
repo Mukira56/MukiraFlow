@@ -1,0 +1,114 @@
+name: Release
+
+# Push a tag such as v0.1.0 or v0.1.0-preview.2 to build the agent for
+# Windows and Linux and publish it as a GitHub release. Tags with a hyphen
+# (v0.1.0-preview.2, v0.2.0-rc.1) are marked as pre-releases.
+#
+#   git tag v0.1.0-preview.2 && git push origin v0.1.0-preview.2
+#
+# The release is created as a draft first and only made public once every
+# file is uploaded, so nobody downloads a half-finished release.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin: mukiraflow-agent.exe
+            asset: mukiraflow-agent-windows-x64.exe
+          # Static musl build: runs on any x86_64 Linux regardless of glibc.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            bin: mukiraflow-agent
+            asset: mukiraflow-agent-linux-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the crate version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          case "$tag" in
+            "$version"|"$version"-*) echo "tag $GITHUB_REF_NAME matches version $version" ;;
+            *) echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"; exit 1 ;;
+          esac
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: musl tools
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+
+      # No cache on purpose: release binaries are built from a clean state.
+      - name: Build agent
+        run: cargo build --release --locked -p mukiraflow-agent --target ${{ matrix.target }}
+
+      - name: Name the file
+        shell: bash
+        run: |
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+
+      - name: Smoke test
+        shell: bash
+        run: dist/${{ matrix.asset }} --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum mukiraflow-agent-* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=(--draft --generate-notes --verify-tag --title "$GITHUB_REF_NAME")
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # A release made by hand for this tag already exists: add the files to it.
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          fi
