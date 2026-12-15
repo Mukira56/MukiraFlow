@@ -97,12 +97,39 @@ export interface EngineStatus {
   peers: PeerStatus[];
 }
 
+export interface PairingPending {
+  name: string;
+  fingerprint: string;
+  short: string;
+  code: string;
+  initiator: boolean;
+  decided: boolean;
+}
+
+export interface PairingOutcome {
+  seq: number;
+  result: "paired" | "rejected" | "cancelled" | "failed";
+  name: string | null;
+  fingerprint: string | null;
+  message: string;
+}
+
+export interface PairingState {
+  listening: boolean;
+  listen_secs_left: number | null;
+  busy: string | null;
+  pending: PairingPending | null;
+  last: PairingOutcome | null;
+  seq: number;
+}
+
 export interface AgentStatus {
   version: string;
   device: string;
   fingerprint: string;
   discovery: boolean;
   engine: EngineStatus | null;
+  pairing?: PairingState;
 }
 
 export type Trust = "paired" | "revoked" | "unknown";

@@ -4,6 +4,23 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — pairing through the running agent and from the desktop app
+- `pair --listen` and `pair <device>` work while the agent runs. Before, they failed because the agent
+  already held UDP port 47800. The agent accepts pairing connections only while its pairing window
+  is open (5 minutes, one pairing at a time), and refuses them otherwise during the handshake.
+- Desktop app: **Devices → Let a computer pair with this one**, **Pair** next to computers found on the
+  network, and pairing by name or address. While a pairing waits, a prompt shows the six-digit code with
+  **The codes match** / **They don't match**.
+- New control requests `pair-listen`, `pair-with`, `pair-decide`, `pair-state`. `status` includes the
+  pairing state.
+
+### Changed
+- The Windows agent links the C runtime statically, so it no longer needs the Visual C++
+  Redistributable.
+
+### Docs
+- `docs/INSTALL.md`: requirements, Windows and Linux installation, pairing, and steps for Claude Code.
+
 ### Added — sending files from the desktop app
 - Drag files from the file manager onto a connected computer in the Desk
   view (or anywhere in the window when only one is connected), or use
