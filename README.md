@@ -36,7 +36,8 @@ Wayland), with an architecture built for more.
 
   ```sh
   # on the Parrot machine                 # on the Windows PC
-  mukiraflow-agent pair --listen          mukiraflow-agent pair <Parrot's IP>
+  mukiraflow-agent pair --listen          mukiraflow-agent pair parrot
+  #   (the name it prints; or its IP)
   # compare the codes, type y on both; on Windows answer "right" (or
   # wherever the Parrot screen physically is); on Parrot press Enter
   mukiraflow-agent run                    mukiraflow-agent run
@@ -45,7 +46,9 @@ Wayland), with an architecture built for more.
   Then push the Windows pointer off that edge: it appears on the Parrot
   screen, and the keyboard follows. Push it back to return. Ctrl+Alt+F12
   on Windows always takes control back. To test the Parrot side alone:
-  `mukiraflow-agent remote-test <Parrot's IP>` from any paired machine.
+  `mukiraflow-agent remote-test parrot` from any paired machine.
+  `mukiraflow-agent status` shows what a running agent is doing, and
+  `mukiraflow-agent release` takes control back from a script.
 
   On Windows, the firewall asks the first time the agent listens. Allow
   **Private** networks only. The installer (M9) will add the rule itself.
@@ -53,9 +56,8 @@ Wayland), with an architecture built for more.
 
 ## What does not exist yet
 
-Linux capture (experimental, opt-in with `MUKIRAFLOW_CAPTURE=portal`, not yet verified), LAN discovery (mDNS),
-agent IPC for the desktop app, screen switching,
-clipboard, file transfer and installers. See the roadmap below.
+Linux capture (experimental, opt-in with `MUKIRAFLOW_CAPTURE=portal`, not yet verified),
+device management in the desktop app, clipboard, file transfer and installers. See the roadmap below.
 
 ## Quick start
 
@@ -82,7 +84,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 |---|---|---|
 | 0 | Environment discovery | done (Windows and Parrot probe) |
 | 1 | Foundation | done |
-| 2 | Identity, pairing, QUIC, agent IPC | identity, pairing, QUIC, registry, reconnection done; discovery and IPC pending |
+| 2 | Identity, pairing, QUIC, agent IPC | done (pairing in the desktop app pending) |
 | 3 | Input capture and injection | Linux injection done (hardware-verified); Windows capture/injection built, untested on hardware; Linux capture pending |
 | 4 | Screen topology and edge switching | |
 | 5 | Clipboard | |

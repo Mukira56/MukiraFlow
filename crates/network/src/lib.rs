@@ -7,15 +7,18 @@
 //!   control/input streams and motion datagrams.
 //! * [`pairing`] and [`sas`]: user-confirmed pairing against MITM.
 //!
-//! Not here yet (rest of Milestone 2): mDNS discovery and local IPC.
+//! `ipc` is the local control interface shared by the agent and the app.
 
+pub mod discovery;
 pub mod identity;
+pub mod ipc;
 pub mod pairing;
 pub mod registry;
 pub mod sas;
 pub mod transport;
 pub mod verify;
 
+pub use discovery::{Discovery, Found};
 pub use identity::{Fingerprint, Identity};
 pub use pairing::{PairOutcome, PairingCandidate};
 pub use registry::{Registry, Trust};

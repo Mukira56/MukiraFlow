@@ -27,8 +27,14 @@ Transport, pairing and trust: `crates/network` (Milestone 2).
   in the other mode with code 2.
 * Default UDP port: 47800 (`[network] port`). Keep-alive 500 ms, idle
   timeout 5 s, initial RTT estimate 10 ms (LAN).
-* Discovery (mDNS/DNS-SD `_mukiraflow._udp.local`): designed, not
-  implemented. Peers are addressed by host or IP for now.
+* Discovery (mDNS/DNS-SD `_mukiraflow._udp.local.`, implemented): while
+  `run` or `pair --listen` is active, the agent announces instance
+  `<device name> [<first 8 hex of fingerprint>]` on its port, with TXT
+  `fp=<64 hex>`, `v=1` (protocol major) and `name=<device name>`. An
+  announcement is a hint only: a paired device announced on the LAN is
+  dialled at the announced address (it wins over the stored one), and the
+  handshake must still prove the announced key. `[network] discovery =
+  false` turns announcing and browsing off.
 
 ### Close codes
 

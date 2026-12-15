@@ -10,6 +10,10 @@
 //!   proves the full `ip:port`. An inbound one proves only the IP: `ping`
 //!   and `pair` connect from throwaway ports, so the listening port already
 //!   on record (default 47800) is kept.
+//! * **Discovery**: when mDNS is on, a paired device announced on the LAN
+//!   is dialled at its announced address, which wins over the stored one
+//!   (DHCP may have moved it). The announcement is only a hint: the
+//!   handshake still proves the key.
 //! * **Layout changes** (`mukiraflow-agent layout`) are picked up from the
 //!   registry on the same scan, without a restart.
 //!
@@ -22,7 +26,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mf_network::{Endpoint, Fingerprint, Mode, Registry, Session, Trust};
+use mf_network::{Discovery, Endpoint, Fingerprint, Mode, Registry, Session, Trust};
 use mf_protocol::{ControlMessage, InputFrame, Side};
 use tokio::sync::{mpsc, watch};
 
@@ -46,6 +50,8 @@ pub fn peer_id(fp: Fingerprint) -> PeerId {
 struct Book {
     /// Live sessions per device (briefly 2 while a duplicate is resolved).
     connected: HashMap<Fingerprint, usize>,
+    /// Live links, so a revoked device can be cut off immediately.
+    links: HashMap<Fingerprint, Vec<mf_network::Link>>,
     dialing: HashSet<Fingerprint>,
     /// Next allowed dial time and current backoff, per device.
     backoff: HashMap<Fingerprint, (Instant, Duration)>,
@@ -55,6 +61,7 @@ struct Book {
 pub async fn run(
     ctx: Arc<Ctx>,
     ep: Endpoint,
+    disc: Option<Arc<Discovery>>,
     engine: mpsc::Sender<EngineIn>,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -83,7 +90,7 @@ pub async fn run(
                     }
                 });
             }
-            _ = scan.tick() => scan_registry(&ctx, &ep, &engine, &book),
+            _ = scan.tick() => scan_registry(&ctx, &ep, disc.as_deref(), &engine, &book),
         }
     }
 }
@@ -96,6 +103,7 @@ fn registry(ctx: &Ctx) -> Result<Registry, String> {
 fn scan_registry(
     ctx: &Arc<Ctx>,
     ep: &Endpoint,
+    disc: Option<&Discovery>,
     engine: &mpsc::Sender<EngineIn>,
     book: &Arc<Mutex<Book>>,
 ) {
@@ -104,6 +112,15 @@ fn scan_registry(
     let Ok(mut b) = book.lock() else { return };
     for d in &reg.devices {
         if reg.trust(d.fingerprint) != Trust::Paired {
+            // Revoked while connected: end the session now.
+            if let Some(links) = b.links.get(&d.fingerprint) {
+                for l in links {
+                    if !l.is_closed() {
+                        tracing::warn!(peer = %d.name, "device revoked; closing its session");
+                        l.close_with(1, b"revoked");
+                    }
+                }
+            }
             continue;
         }
         let fp = d.fingerprint;
@@ -117,7 +134,8 @@ fn scan_registry(
             }
             continue;
         }
-        let Some(addr) = d.addr.as_deref().and_then(|a| a.parse::<SocketAddr>().ok()) else {
+        let stored = d.addr.as_deref().and_then(|a| a.parse::<SocketAddr>().ok());
+        let Some(addr) = disc.and_then(|x| x.addr_of(fp)).or(stored) else {
             continue;
         };
         if b.dialing.contains(&fp) || b.backoff.get(&fp).is_some_and(|(t, _)| now < *t) {
@@ -178,6 +196,7 @@ async fn attach(
         dialed_by_me, "session established");
     if let Ok(mut b) = book.lock() {
         *b.connected.entry(fp).or_insert(0) += 1;
+        b.links.entry(fp).or_default().push(link.clone());
         b.sides.insert(fp, side);
         b.backoff.remove(&fp);
     }
@@ -272,10 +291,13 @@ async fn attach(
         let _ = engine.send(EngineIn::PeerDown { id, conn_id }).await;
     }
     tasks.abort_all();
-    if let Ok(mut b) = book.lock()
-        && let Some(n) = b.connected.get_mut(&fp)
-    {
-        *n = n.saturating_sub(1);
+    if let Ok(mut b) = book.lock() {
+        if let Some(n) = b.connected.get_mut(&fp) {
+            *n = n.saturating_sub(1);
+        }
+        if let Some(v) = b.links.get_mut(&fp) {
+            v.retain(|l| l.stable_id() != conn_id);
+        }
     }
 }
 

@@ -39,7 +39,7 @@ not yet built · **[open]** needs hardware evidence before deciding.
 | `crates/input-core` | `mf-input-core` | implemented (logic only) | Ownership state machine, receiver filtering, held-input tracking |
 | `crates/config` | `mf-config` | implemented | Validated TOML config, atomic save, platform paths |
 | `crates/diagnostics` | `mf-diagnostics` | implemented | Structured logging, lock-free latency histograms |
-| `crates/network` | `mf-network` | implemented (no discovery/IPC) | Device identity, pinned-key QUIC, pairing (SAS), device registry |
+| `crates/network` | `mf-network` | implemented | Device identity, pinned-key QUIC, pairing (SAS), device registry |
 | `platform` | `mf-platform` | implemented (probe only) | OS integration. M1: read-only environment probe |
 | `services/agent` | `mukiraflow-agent` | implemented (lifecycle, networking CLI) | Background agent binary |
 | `apps/desktop/src-tauri` | `mukiraflow-desktop` | implemented (shell) | Desktop UI backend |

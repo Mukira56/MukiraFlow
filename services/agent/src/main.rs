@@ -16,6 +16,7 @@ mod capture;
 #[cfg(test)]
 mod e2e_tests;
 mod engine;
+mod ipc;
 mod net;
 mod peers;
 
@@ -29,14 +30,17 @@ usage: mukiraflow-agent <command>
 
 commands:
   run            start the agent (foreground)
+  status         what the running agent is doing
+  release        make the running agent give back all input now
   probe [--json] report environment readiness; exit 2 if blockers found
   paths          show configuration and log locations
   identity       show this device's name and key fingerprint
   pair --listen [port]
                  wait for a device to pair with this one
-  pair <host[:port]>
+  pair <host[:port] | device name>
                  pair with a device that is waiting (`pair --listen`)
   devices        list paired and revoked devices
+  discover       list MukiraFlow devices on the local network
   revoke <fingerprint-prefix>
                  stop trusting a paired device
   layout <fingerprint-prefix> <left|right|above|below|none>
@@ -60,6 +64,9 @@ fn main() -> ExitCode {
         ["paths"] => paths(),
         ["identity"] => with_net(net::identity),
         ["devices"] => with_net(net::devices),
+        ["discover"] => with_net(net::discover),
+        ["status"] => net::status(),
+        ["release"] => net::release(),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
         ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),
         ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
@@ -194,6 +201,7 @@ fn run() -> ExitCode {
     match rt.block_on(net::run_agent(
         ctx,
         cfg.network.port,
+        cfg.network.discovery,
         timings(&cfg),
         shutdown,
     )) {

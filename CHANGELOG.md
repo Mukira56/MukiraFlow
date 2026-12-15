@@ -4,6 +4,16 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 2 (completion)
+- **LAN discovery (mDNS).** The agent announces itself while running or
+  waiting to pair. Paired devices are found at their current address even
+  after DHCP moves them. `discover` lists devices on the network;
+  `pair <device name>` works without an IP. `[network] discovery` turns it off.
+- **Local control interface** (Unix socket / named pipe, one JSON line each
+  way) for the CLI and the desktop app: `status`, `devices`, `layout`,
+  `revoke`, `emergency`. New commands: `status`, `release`.
+- Revoking a device now closes its live session within 2 s.
+
 ### Added — Milestone 3 (input sharing, part 1)
 - **Receiver path on Linux, verified on real hardware.** A uinput virtual
   absolute pointer and keyboard, sized to the desktop detected from
