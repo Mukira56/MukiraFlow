@@ -20,6 +20,7 @@ mod e2e_tests;
 mod engine;
 mod ipc;
 mod net;
+mod pairdesk;
 mod peers;
 
 use mf_config::{Config, Paths};
@@ -93,6 +94,10 @@ fn main() -> ExitCode {
         ["send", device, files @ ..] if !files.is_empty() => net::send_files(device, files),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
         ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),
+        ["pair", "--listen"] if net::agent_running() => net::pair_via_agent(None),
+        ["pair", target] if *target != "--listen" && net::agent_running() => {
+            net::pair_via_agent(Some(target))
+        }
         ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
         ["pair", "--listen", port] => match port.parse() {
             Ok(p) => with_net(|c| net::pair(c, Some(p), None)),

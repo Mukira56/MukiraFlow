@@ -6,6 +6,9 @@ import {
   getDevices,
   getEnvironmentReport,
   onFileDrag,
+  pairDecide,
+  pairListen,
+  pairWith,
   pickFiles,
   revokeDevice,
   setLayout,
@@ -14,6 +17,7 @@ import {
 import { Desk } from "./screens/Desk";
 import { Devices } from "./screens/Devices";
 import { Diagnostics } from "./screens/Diagnostics";
+import { PairingPrompt } from "./screens/Pairing";
 import { Transfers } from "./screens/Transfers";
 import { useTransfers } from "./transfers";
 import type { AgentError, AgentStatus, AppInfo, Device, EnvironmentReport, Side } from "./types";
@@ -99,6 +103,35 @@ export function App() {
     try {
       await revokeDevice(fp);
       say("Revoked. It has been disconnected.");
+      await refresh();
+    } catch (e) {
+      say(asAgentError(e).message, true);
+    }
+  };
+
+  const pairing = status?.pairing;
+  const seenSeq = useRef<number | null>(null);
+  useEffect(() => {
+    if (!pairing) return;
+    if (seenSeq.current === null) {
+      seenSeq.current = pairing.seq;
+      return;
+    }
+    if (pairing.seq <= seenSeq.current) return;
+    seenSeq.current = pairing.seq;
+    const last = pairing.last;
+    if (!last) return;
+    if (last.result === "paired") {
+      say(`Paired with ${last.name ?? "the other computer"}. Now put its screen where it really is.`);
+      setScreen("desk");
+    } else {
+      say(last.message, true);
+    }
+  }, [pairing, say]);
+
+  const agentCall = async (f: () => Promise<unknown>) => {
+    try {
+      await f();
       await refresh();
     } catch (e) {
       say(asAgentError(e).message, true);
@@ -248,6 +281,10 @@ export function App() {
           </div>
         ) : null}
 
+        {pairing && !agentError ? (
+          <PairingPrompt pairing={pairing} onDecide={(a) => agentCall(() => pairDecide(a))} />
+        ) : null}
+
         {notice ? (
           <div className={notice.bad ? "notice bad" : "notice"} role={notice.bad ? "alert" : "status"}>
             {notice.text}
@@ -273,8 +310,11 @@ export function App() {
               onPlace={place}
               onSend={(fp) => void chooseAndSend(fp)}
               dropTarget={drag?.target ?? null}
+              onGoPair={() => setScreen("devices")}
             />
-            <Transfers items={transfers.items} onClear={transfers.clearFinished} />
+            {transfers.items.length > 0 || reachable.length > 0 ? (
+              <Transfers items={transfers.items} onClear={transfers.clearFinished} />
+            ) : null}
           </>
         ) : (
           <Devices
@@ -283,6 +323,9 @@ export function App() {
             discovery={status.discovery}
             devices={devices}
             onRevoke={revoke}
+            pairing={pairing}
+            onListen={(open) => agentCall(() => pairListen(open))}
+            onPairWith={(t) => agentCall(() => pairWith(t))}
           />
         )}
       </main>

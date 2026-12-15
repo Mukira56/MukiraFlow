@@ -19,6 +19,8 @@ pub struct Shared {
     pub ctx: Arc<Ctx>,
     pub engine: mpsc::Sender<EngineIn>,
     pub disc: Option<Arc<Discovery>>,
+    pub ep: mf_network::Endpoint,
+    pub pair: Arc<crate::pairdesk::PairDesk>,
 }
 
 /// Listen on `endpoint` until `stop` flips.
@@ -179,6 +181,7 @@ async fn answer(shared: &Shared, req: Request) -> Response {
                 "fingerprint": ctx.identity.fingerprint().to_hex(),
                 "discovery": shared.disc.is_some(),
                 "engine": engine,
+                "pairing": shared.pair.state(),
             }))
         }
         Request::Devices => {
@@ -306,6 +309,29 @@ async fn answer(shared: &Shared, req: Request) -> Response {
                 Err(e) => Response::err(format!("{name} not sent: {e}")),
             }
         }
+        Request::PairListen { open } => {
+            shared.pair.set_listening(open);
+            Response::ok(shared.pair.state())
+        }
+        Request::PairWith { target } => {
+            if target.trim().is_empty() {
+                return Response::err("say which device to pair with");
+            }
+            match shared.pair.start_outgoing(
+                ctx.clone(),
+                shared.ep.clone(),
+                shared.disc.clone(),
+                target.trim().to_owned(),
+            ) {
+                Ok(()) => Response::ok(shared.pair.state()),
+                Err(e) => Response::err(e),
+            }
+        }
+        Request::PairDecide { accept } => match shared.pair.decide(accept) {
+            Ok(()) => Response::ok(shared.pair.state()),
+            Err(e) => Response::err(e),
+        },
+        Request::PairState => Response::ok(shared.pair.state()),
         Request::Emergency => match shared.engine.send(EngineIn::Emergency).await {
             Ok(()) => Response::ok(serde_json::Value::Null),
             Err(_) => Response::err("input engine not running"),

@@ -91,6 +91,21 @@ async fn send_file(device: String, path: String) -> Result<serde_json::Value, Ag
 }
 
 #[tauri::command]
+async fn pair_listen(open: bool) -> Result<serde_json::Value, AgentError> {
+    agent(Request::PairListen { open }).await
+}
+
+#[tauri::command]
+async fn pair_with(target: String) -> Result<serde_json::Value, AgentError> {
+    agent(Request::PairWith { target }).await
+}
+
+#[tauri::command]
+async fn pair_decide(accept: bool) -> Result<serde_json::Value, AgentError> {
+    agent(Request::PairDecide { accept }).await
+}
+
+#[tauri::command]
 async fn take_back_control() -> Result<serde_json::Value, AgentError> {
     agent(Request::Emergency).await
 }
@@ -106,6 +121,9 @@ pub fn run() {
             set_layout,
             revoke_device,
             send_file,
+            pair_listen,
+            pair_with,
+            pair_decide,
             take_back_control
         ])
         .run(tauri::generate_context!());

@@ -36,12 +36,27 @@ pub enum Request {
         side: Option<Side>,
     },
     /// Stop trusting a device.
-    Revoke { fingerprint: String },
+    Revoke {
+        fingerprint: String,
+    },
     /// Release everything and take local control back.
     Emergency,
     /// Send a file (absolute path on this computer) to a connected device,
     /// by name or fingerprint prefix. Answers when the file has arrived.
-    SendFile { device: String, path: String },
+    SendFile {
+        device: String,
+        path: String,
+    },
+    PairListen {
+        open: bool,
+    },
+    PairWith {
+        target: String,
+    },
+    PairDecide {
+        accept: bool,
+    },
+    PairState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

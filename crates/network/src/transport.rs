@@ -121,6 +121,16 @@ pub enum Mode {
     Pairing,
 }
 
+fn alpn_mode(conn: &quinn::Connection) -> Option<Mode> {
+    let alpn = conn
+        .handshake_data()
+        .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
+        .and_then(|d| d.protocol)?;
+    [Mode::Normal, Mode::Pairing]
+        .into_iter()
+        .find(|m| m.alpn() == alpn.as_slice())
+}
+
 impl Mode {
     fn alpn(self) -> &'static [u8] {
         match self {
@@ -167,6 +177,8 @@ pub enum NetError {
     Timeout,
     #[error("peer is in the wrong mode (pairing vs. session)")]
     WrongMode,
+    #[error("this device is not accepting pairing requests right now")]
+    PairingClosed,
 }
 
 impl NetError {
@@ -311,14 +323,44 @@ impl Endpoint {
         registry: &Registry,
     ) -> Result<Session, NetError> {
         let conn = incoming.await?;
-        let alpn = conn
-            .handshake_data()
-            .and_then(|d| d.downcast::<quinn::crypto::rustls::HandshakeData>().ok())
-            .and_then(|d| d.protocol);
-        if alpn.as_deref() != Some(mode.alpn()) {
+        if alpn_mode(&conn) != Some(mode) {
             conn.close(close::PROTOCOL.into(), b"wrong mode");
             return Err(NetError::WrongMode);
         }
+        Self::complete_conn(conn, mode, device_name, registry).await
+    }
+
+    pub async fn complete_any(
+        incoming: quinn::Incoming,
+        pairing_open: impl FnOnce() -> bool,
+        device_name: &str,
+        registry: &Registry,
+    ) -> Result<(Mode, Session), NetError> {
+        let conn = incoming.await?;
+        let mode = match alpn_mode(&conn) {
+            Some(Mode::Pairing) if !pairing_open() => {
+                conn.close(
+                    close::PAIRING_REJECTED.into(),
+                    b"not accepting pairing requests",
+                );
+                return Err(NetError::PairingClosed);
+            }
+            Some(m) => m,
+            None => {
+                conn.close(close::PROTOCOL.into(), b"wrong mode");
+                return Err(NetError::WrongMode);
+            }
+        };
+        let s = Self::complete_conn(conn, mode, device_name, registry).await?;
+        Ok((mode, s))
+    }
+
+    async fn complete_conn(
+        conn: quinn::Connection,
+        mode: Mode,
+        device_name: &str,
+        registry: &Registry,
+    ) -> Result<Session, NetError> {
         let peer = authorize(&conn, mode, registry)?;
         let c = conn.clone();
         let fut = async move {

@@ -109,6 +109,7 @@ pub async fn run(
     ep: Endpoint,
     disc: Option<Arc<Discovery>>,
     inbox: Option<Inbox>,
+    desk: Arc<crate::pairdesk::PairDesk>,
     engine: mpsc::Sender<EngineIn>,
     mut shutdown: watch::Receiver<bool>,
 ) {
@@ -129,13 +130,25 @@ pub async fn run(
                         continue;
                     }
                 };
-                let (ctx, engine, book, inbox) =
-                    (ctx.clone(), engine.clone(), book.clone(), inbox.clone());
+                let (ctx, engine, book, inbox, desk) =
+                    (ctx.clone(), engine.clone(), book.clone(), inbox.clone(), desk.clone());
                 tokio::spawn(async move {
                     let remote = inc.remote_address();
-                    match Endpoint::complete(inc, Mode::Normal, &ctx.device_name, &reg).await {
-                        Ok(s) => attach(ctx, s, false, &reg, engine, book, inbox).await,
-                        Err(e) => tracing::warn!(%remote, "incoming connection failed: {e}"),
+                    let claimed = std::sync::atomic::AtomicBool::new(false);
+                    let open = || {
+                        let ok = desk.claim_incoming();
+                        claimed.store(ok, std::sync::atomic::Ordering::Relaxed);
+                        ok
+                    };
+                    match Endpoint::complete_any(inc, open, &ctx.device_name, &reg).await {
+                        Ok((Mode::Normal, s)) => attach(ctx, s, false, &reg, engine, book, inbox).await,
+                        Ok((Mode::Pairing, s)) => desk.run(ctx, s, remote, false).await,
+                        Err(e) => {
+                            if claimed.load(std::sync::atomic::Ordering::Relaxed) {
+                                desk.release();
+                            }
+                            tracing::warn!(%remote, "incoming connection failed: {e}");
+                        }
                     }
                 });
             }

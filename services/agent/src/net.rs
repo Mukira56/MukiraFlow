@@ -60,7 +60,7 @@ pub fn device_name(configured: &str) -> String {
 /// Parse `host`, `host:port`, `[v6]:port` or `v6`, resolving names.
 /// Resolve a target typed by the user: an IP or host name (port optional),
 /// or else the name or fingerprint prefix of a device announced on the LAN.
-async fn resolve(target: &str) -> Result<SocketAddr, String> {
+pub(crate) async fn resolve(target: &str) -> Result<SocketAddr, String> {
     // An IP or an explicit port means a network address. A bare word is
     // more likely a MukiraFlow device name, which can differ from (or
     // collide with) a host name, so the LAN is asked first.
@@ -370,6 +370,162 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
 }
 
 /// `pair --listen [port]` or `pair <host[:port]>`.
+pub fn agent_running() -> bool {
+    mf_ipc::request(&mf_ipc::Request::Status).is_ok()
+}
+
+pub fn pair_via_agent(target: Option<&str>) -> ExitCode {
+    use mf_ipc::Request;
+    use std::io::Write;
+    let get = |r: &Request| mf_ipc::request(r).map_err(|e| e.to_string());
+    let seq0 = match get(&Request::PairState) {
+        Ok(s) => s["seq"].as_u64().unwrap_or(0),
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let started = match target {
+        None => get(&Request::PairListen { open: true }),
+        Some(t) => get(&Request::PairWith {
+            target: t.to_owned(),
+        }),
+    };
+    if let Err(e) = started {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    match target {
+        None => {
+            let me = get(&Request::Status)
+                .ok()
+                .and_then(|s| s["device"].as_str().map(str::to_owned))
+                .unwrap_or_else(|| "<this computer's name>".into());
+            println!(
+                "the running agent is waiting for a pairing request (for {} minutes; Ctrl-C to cancel)…\n\
+                 on the other device run: mukiraflow-agent pair {me}",
+                crate::pairdesk::WINDOW.as_secs() / 60
+            );
+        }
+        Some(t) => println!("asking the running agent to pair with {t}…"),
+    }
+    let _ = ctrlc_close_window();
+    let mut asked = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let s = match get(&Request::PairState) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("error: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if s["seq"].as_u64().unwrap_or(0) > seq0 {
+            let last = &s["last"];
+            let msg = last["message"].as_str().unwrap_or("finished");
+            if last["result"] != "paired" {
+                println!("{msg}");
+                return ExitCode::FAILURE;
+            }
+            let name = last["name"]
+                .as_str()
+                .unwrap_or("the other device")
+                .to_owned();
+            let fp = last["fingerprint"].as_str().unwrap_or_default().to_owned();
+            println!("paired with {name} ({fp})");
+            let side = ask_side_blocking(&name);
+            if let Err(e) = get(&Request::Layout {
+                fingerprint: fp.clone(),
+                side,
+            }) {
+                eprintln!("could not place it: {e}");
+            }
+            match side {
+                Some(s) => println!(
+                    "{name} is {} this screen; push the pointer off that edge to control it",
+                    side_phrase(s)
+                ),
+                None => println!(
+                    "{name} is not placed. Place it later in the app or with `mukiraflow-agent layout {name} <side>`"
+                ),
+            }
+            return ExitCode::SUCCESS;
+        }
+        if !s["listening"].as_bool().unwrap_or(false)
+            && s["busy"].is_null()
+            && s["pending"].is_null()
+            && target.is_none()
+        {
+            println!("the pairing window closed; nothing was paired");
+            return ExitCode::FAILURE;
+        }
+        let p = &s["pending"];
+        if !asked && !p.is_null() {
+            asked = true;
+            println!();
+            println!(
+                "  peer         {} ({})",
+                p["name"].as_str().unwrap_or("?"),
+                p["fingerprint"].as_str().unwrap_or("?")
+            );
+            println!("  pairing code {}", p["code"].as_str().unwrap_or("?"));
+            println!();
+            println!("Check that the other device shows the SAME code.");
+            print!("Do the codes match? [y/N] ");
+            let _ = std::io::stdout().flush();
+            let mut line = String::new();
+            let _ = std::io::stdin().read_line(&mut line);
+            let accept = matches!(line.trim().to_lowercase().as_str(), "y" | "yes");
+            if accept {
+                println!("waiting for the other device to confirm…");
+            }
+            if let Err(e) = get(&Request::PairDecide { accept }) {
+                eprintln!("error: {e}");
+            }
+        }
+    }
+}
+
+fn ctrlc_close_window() -> Result<(), String> {
+    let rt = runtime()?;
+    std::thread::spawn(move || {
+        rt.block_on(async {
+            if tokio::signal::ctrl_c().await.is_ok() {
+                let _ = mf_ipc::request(&mf_ipc::Request::PairListen { open: false });
+                println!();
+                std::process::exit(130);
+            }
+        });
+    });
+    Ok(())
+}
+
+fn side_phrase(s: Side) -> &'static str {
+    match s {
+        Side::Left => "to the left of",
+        Side::Right => "to the right of",
+        Side::Above => "above",
+        Side::Below => "below",
+    }
+}
+
+fn ask_side_blocking(name: &str) -> Option<Side> {
+    use std::io::Write;
+    loop {
+        print!(
+            "Where is {name}'s screen relative to this one? [left/right/above/below, Enter = none] "
+        );
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            return None;
+        }
+        if let Some(s) = Side::parse(&line) {
+            return Some(s);
+        }
+    }
+}
+
 pub fn pair(ctx: &Ctx, listen: Option<u16>, target: Option<&str>) -> ExitCode {
     let result = runtime().and_then(|rt| rt.block_on(pair_async(ctx, listen, target)));
     match result {
@@ -465,8 +621,8 @@ async fn pair_async(
             reg.save(&ctx.registry_path()).map_err(|e| e.to_string())?;
             match side {
                 Some(s) => println!(
-                    "{name} is to the {} of this screen; push the pointer off that edge to control it",
-                    s.as_str()
+                    "{name} is {} this screen; push the pointer off that edge to control it",
+                    side_phrase(s)
                 ),
                 None => println!(
                     "{name} is not placed: it can control this machine, but the pointer will not cross to it.\n\
@@ -892,11 +1048,14 @@ pub async fn serve(
     });
     let (stop_peers, peers_stop_rx) = watch::channel(false);
     let ctx = Arc::new(ctx);
+    let desk = Arc::new(crate::pairdesk::PairDesk::default());
     let ipc_task = ipc.map(|endpoint| {
         let shared = crate::ipc::Shared {
             ctx: ctx.clone(),
             engine: engine_tx.clone(),
             disc: disc.clone(),
+            ep: ep.clone(),
+            pair: desk.clone(),
         };
         tokio::spawn(crate::ipc::serve(shared, endpoint, stop_peers.subscribe()))
     });
@@ -905,6 +1064,7 @@ pub async fn serve(
         ep.clone(),
         disc,
         inbox,
+        desk,
         engine_tx,
         peers_stop_rx,
     ));
