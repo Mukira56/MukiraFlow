@@ -13,6 +13,8 @@
 use mf_protocol::{HidUsage, MouseButton, Point, Rect, Side};
 
 #[cfg(target_os = "linux")]
+pub mod linux_capture;
+#[cfg(target_os = "linux")]
 pub mod linux_desktop;
 #[cfg(target_os = "linux")]
 pub mod uinput;

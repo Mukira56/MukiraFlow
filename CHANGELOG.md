@@ -18,6 +18,9 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 - **Connection manager**: accepts paired devices, re-dials known ones with
   backoff (1–30 s), learns addresses, and applies layout changes without a
   restart.
+- **Linux capture (experimental, off by default)** through the XDG InputCapture
+  portal and libei: edge barriers only on sides that have a peer. Enable it
+  with `MUKIRAFLOW_CAPTURE=portal`. Not yet verified on hardware.
 - `mf-input-core`: `keymap` (HID ↔ evdev ↔ Windows scan codes) and `layout`
   (edge entry/return mapping, remote cursor).
 - Protocol: `Rect`, `Side`, `ControlMessage::Screen` (11).

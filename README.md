@@ -53,7 +53,7 @@ Wayland), with an architecture built for more.
 
 ## What does not exist yet
 
-Linux capture (sharing Parrot's keyboard and mouse), LAN discovery (mDNS),
+Linux capture (experimental, opt-in with `MUKIRAFLOW_CAPTURE=portal`, not yet verified), LAN discovery (mDNS),
 agent IPC for the desktop app, screen switching,
 clipboard, file transfer and installers. See the roadmap below.
 
