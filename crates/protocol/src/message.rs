@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::types::{Epoch, HidUsage, MouseButton, Point, Seq};
+use crate::types::{Epoch, HidUsage, MouseButton, Point, Rect, Seq};
 use crate::version::{ProtocolVersion, VersionRange};
 
 /// Maximum length of a device's display name, in bytes.
@@ -54,6 +54,10 @@ pub enum ControlMessage {
     PairingConfirmed,
     /// Pairing only: the local user rejected the code or cancelled.
     PairingRejected,
+    /// The sender's desktop bounding box in its injection coordinate space.
+    /// Sent right after the handshake and again whenever it changes. The
+    /// controller needs it to map positions onto the receiver's screen.
+    Screen(Rect),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -24,5 +24,5 @@ pub mod version;
 
 pub use codec::{DecodeError, EncodeError, FrameLimit};
 pub use message::{ControlMessage, Hello, InputEvent, InputFrame, MotionDatagram, RejectReason};
-pub use types::{Epoch, HidUsage, MouseButton, Point, Seq};
+pub use types::{Epoch, HidUsage, MouseButton, Point, Rect, Seq, Side};
 pub use version::{ProtocolVersion, VersionRange};

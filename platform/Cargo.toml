@@ -1,19 +1,31 @@
 [package]
 name = "mf-platform"
-description = "MukiraFlow platform layer. Milestone 1: read-only environment probing."
+description = "MukiraFlow platform layer: environment probing, input injection and capture."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+mf-protocol.workspace = true
+mf-input-core.workspace = true
 serde.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
+serde_json.workspace = true
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "input_capture"] }
+reis = { version = "0.7", features = ["tokio"] }
+futures-util = { version = "0.3", default-features = false }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "rt"] }
+tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
 windows-sys = { workspace = true, features = [
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Threading",

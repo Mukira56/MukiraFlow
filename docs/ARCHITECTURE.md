@@ -71,14 +71,15 @@ and tested. The OS backends and the transport are Milestones 2–3.
    `Local` or `Remote{peer, epoch}`. It copies two words and takes no lock
    or allocation. **[implemented]**
 3. **Translate** — local coordinates go into the receiver's virtual-desktop
-   space. Keys go to USB HID usages. **[designed, M3/M4]**
+   space. Keys go to USB HID usages. **[implemented: `mf_input_core::keymap`,
+   `mf_input_core::layout`]**
 4. **Enqueue** — motion goes into a 1-slot *latest-value* cell, so a slow
    network sees only the newest position. Coalescing is lossless for
    absolute motion. Keys, buttons and wheel go into a bounded FIFO that is
    never coalesced. If that FIFO is full, the session is ended with a
    release-all; events are never silently dropped. **[designed]**
 5. **Send** — motion is sent as a QUIC datagram. Critical events go on one
-   ordered QUIC stream. **[designed, M2]**
+   ordered QUIC stream. **[implemented]**
 
 ### 3.2 Receiver side
 
@@ -87,7 +88,8 @@ and tested. The OS backends and the transport are Milestones 2–3.
 2. `ControlledSide::on_motion` / `on_input` filter by peer, epoch and
    sequence number, then update the held-input set. **[implemented]**
 3. Events are injected with `SendInput` (Windows) or a uinput virtual device
-   (Linux). **[designed, M3]**
+   (Linux). **[implemented: uinput (verified on KDE Wayland); SendInput
+   (compiled and linted in CI, not yet run on Windows)]**
 
 ### 3.3 Ordering between the lossy and reliable channels
 

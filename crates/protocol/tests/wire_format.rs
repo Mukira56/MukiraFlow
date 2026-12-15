@@ -74,6 +74,13 @@ fn golden_control_messages() {
         stream_payload(&ControlMessage::PairingRejected, FrameLimit::CONTROL),
         vec![10]
     );
+    // Screen=11; i32 fields are zigzag varints: x 0, y -1080 -> 2159 = [0xEF, 0x10],
+    // w 1920 -> 3840 = [0x80, 0x1E], h 1080 -> 2160 = [0xF0, 0x10]
+    let screen = ControlMessage::Screen(mf_protocol::Rect::new(0, -1080, 1920, 1080));
+    assert_eq!(
+        stream_payload(&screen, FrameLimit::CONTROL),
+        vec![11, 0, 0xEF, 0x10, 0x80, 0x1E, 0xF0, 0x10]
+    );
 }
 
 #[test]

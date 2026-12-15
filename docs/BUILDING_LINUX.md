@@ -42,7 +42,34 @@ MukiraFlow runs as your user, never as root. It needs:
   keyboard and mouse.
 
 Neither is granted by default, and MukiraFlow will not change system
-permissions for you. To grant them yourself:
+permissions for you.
+
+### Recommended: injection only, for the logged-in user (`uaccess`)
+
+This is all a machine needs in order to be **controlled** by another
+computer. systemd-logind grants `/dev/uinput` to whoever is logged in at
+the local seat (an ACL), and removes it again at logout. No group
+membership is involved, so no program gains the ability to *read*
+keystrokes. This is the setup on the project's Parrot test machine.
+
+```sh
+echo uinput | sudo tee /etc/modules-load.d/mukiraflow-uinput.conf
+sudo modprobe uinput
+echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' \
+  | sudo tee /etc/udev/rules.d/70-mukiraflow-uinput.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=uinput
+```
+
+Check it with `./mukiraflow-agent probe`: the `linux.uinput.*` finding
+disappears. Verified on KDE Plasma 6.3 / Wayland: the virtual pointer lands
+on the exact requested pixel (`cargo run -p mf-platform --example
+uinput_check -- 100,100 914,514`).
+
+### Sharing this machine's keyboard and mouse (controller)
+
+Capture on Linux is not implemented yet (it will use the XDG InputCapture
+portal on Wayland, which needs no extra permissions). The older evdev
+approach would need the `input` group:
 
 ```sh
 # 1. Load uinput at boot

@@ -10,9 +10,11 @@ use mf_network::registry::REGISTRY_FILE;
 use mf_network::sas::format_code;
 use mf_network::transport::DEFAULT_PORT;
 use mf_network::{Endpoint, Identity, Mode, PairOutcome, PairingCandidate, Registry};
+use mf_protocol::Side;
 use mf_protocol::message::{ControlMessage, MAX_DEVICE_NAME_LEN};
 
 /// Everything a networking command needs.
+#[derive(Debug)]
 pub struct Ctx {
     pub paths: Paths,
     pub identity: Identity,
@@ -29,7 +31,7 @@ impl Ctx {
         })
     }
 
-    fn registry_path(&self) -> std::path::PathBuf {
+    pub fn registry_path(&self) -> std::path::PathBuf {
         self.paths.data_dir.join(REGISTRY_FILE)
     }
 
@@ -75,8 +77,11 @@ async fn resolve(target: &str) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("{target} has no IPv4 address"))
 }
 
-fn bind(ctx: &Ctx, port: u16) -> Result<Endpoint, String> {
-    let addr = SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port);
+pub fn bind(ctx: &Ctx, port: u16) -> Result<Endpoint, String> {
+    bind_addr(ctx, SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port))
+}
+
+pub fn bind_addr(ctx: &Ctx, addr: SocketAddr) -> Result<Endpoint, String> {
     Endpoint::bind(&ctx.identity, addr).map_err(|e| format!("cannot bind UDP {addr}: {e}"))
 }
 
@@ -100,9 +105,11 @@ pub fn devices(ctx: &Ctx) -> ExitCode {
     }
     for d in &reg.devices {
         println!(
-            "{}  {:<8}  {}",
+            "{}  {:<8}  {:<9} {:<22} {}",
             d.fingerprint,
             if d.revoked { "revoked" } else { "paired" },
+            d.side.map_or("unplaced", Side::as_str),
+            d.addr.as_deref().unwrap_or("-"),
             d.name
         );
     }
@@ -203,6 +210,12 @@ async fn pair_async(
 
     let cand =
         PairingCandidate::new(session, ctx.identity.fingerprint()).map_err(|e| e.to_string())?;
+    // The initiator reached the peer's listening port. The listener only
+    // sees the initiator's throwaway port, so it assumes the default.
+    let peer_addr = match listen {
+        Some(_) => SocketAddr::new(cand.remote_address().ip(), DEFAULT_PORT),
+        None => cand.remote_address(),
+    };
     println!();
     println!(
         "  peer         {} ({})",
@@ -222,8 +235,24 @@ async fn pair_async(
         PairOutcome::Paired { fingerprint, name } => {
             let mut reg = ctx.registry()?;
             reg.add_paired(fingerprint, &name);
+            reg.set_addr(fingerprint, &peer_addr.to_string());
             reg.save(&ctx.registry_path()).map_err(|e| e.to_string())?;
-            println!("paired with {name} ({fingerprint})");
+            println!("paired with {name} ({fingerprint}) at {peer_addr}");
+            let side = ask_side(&name).await;
+            let mut reg = ctx.registry()?;
+            reg.set_side(fingerprint, side);
+            reg.save(&ctx.registry_path()).map_err(|e| e.to_string())?;
+            match side {
+                Some(s) => println!(
+                    "{name} is to the {} of this screen; push the pointer off that edge to control it",
+                    s.as_str()
+                ),
+                None => println!(
+                    "{name} is not placed: it can control this machine, but the pointer will not cross to it.\n\
+                     Place it later with `mukiraflow-agent layout {} <left|right|above|below>`",
+                    fingerprint.short()
+                ),
+            }
             Ok(ExitCode::SUCCESS)
         }
         PairOutcome::RejectedLocally => {
@@ -235,6 +264,76 @@ async fn pair_async(
             Ok(ExitCode::FAILURE)
         }
     }
+}
+
+/// Ask where the peer's screen is. Empty answer: not placed.
+async fn ask_side(name: &str) -> Option<Side> {
+    use std::io::Write;
+    let prompt = format!(
+        "Where is {name}'s screen relative to this one? [left/right/above/below, Enter = none] "
+    );
+    loop {
+        print!("{prompt}");
+        let _ = std::io::stdout().flush();
+        let line = tokio::task::spawn_blocking(|| {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|_| line)
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
+        if line.trim().is_empty() {
+            return None;
+        }
+        if let Some(s) = Side::parse(&line) {
+            return Some(s);
+        }
+    }
+}
+
+/// `layout <prefix> <side|none>`: place a paired device's screen.
+pub fn layout(ctx: &Ctx, prefix: &str, side: &str) -> ExitCode {
+    let side = match side {
+        "none" | "-" => None,
+        s => match Side::parse(s) {
+            Some(s) => Some(s),
+            None => {
+                eprintln!("side must be left, right, above, below or none");
+                return ExitCode::from(64);
+            }
+        },
+    };
+    let path = ctx.registry_path();
+    let mut reg = match ctx.registry() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let found: Vec<_> = reg
+        .find_by_prefix(prefix)
+        .iter()
+        .map(|d| (d.fingerprint, d.name.clone()))
+        .collect();
+    let [(fp, name)] = found.as_slice() else {
+        eprintln!(
+            "`{prefix}` must match exactly one paired device (matched {})",
+            found.len()
+        );
+        return ExitCode::FAILURE;
+    };
+    reg.set_side(*fp, side);
+    if let Err(e) = reg.save(&path) {
+        eprintln!("error: {e}");
+        return ExitCode::FAILURE;
+    }
+    println!(
+        "{name}: {}; a running agent applies this within 2 s",
+        side.map_or("not placed", Side::as_str)
+    );
+    ExitCode::SUCCESS
 }
 
 async fn confirm(prompt: &str) -> bool {
@@ -286,7 +385,19 @@ async fn ping_async(ctx: &Ctx, target: &str, count: u32) -> Result<(), String> {
             .send(&ControlMessage::Heartbeat { sent_micros: sent })
             .await
             .map_err(|e| e.to_string())?;
-        let reply = tokio::time::timeout(Duration::from_secs(2), s.control.recv()).await;
+        let reply = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match s.control.recv().await {
+                    // A running agent also sends its screen, etc.
+                    Ok(Some(ControlMessage::HeartbeatAck { echoed_micros })) => {
+                        return Ok(Some(ControlMessage::HeartbeatAck { echoed_micros }));
+                    }
+                    Ok(Some(_)) => {}
+                    other => return other,
+                }
+            }
+        })
+        .await;
         match reply {
             Ok(Ok(Some(ControlMessage::HeartbeatAck { echoed_micros })))
                 if echoed_micros == sent =>
@@ -321,72 +432,203 @@ async fn ping_async(ctx: &Ctx, target: &str, count: u32) -> Result<(), String> {
     Ok(())
 }
 
-/// Accept paired peers until `shutdown` resolves. Answers heartbeats on the
-/// control channel. (Input injection arrives in Milestone 3.)
-pub async fn listen(
-    ctx: &Ctx,
+/// `remote-test <host[:port]>`: drive a paired device's pointer without
+/// local capture. Takes control with a proper Grant, traces a square inside
+/// the peer's screen with motion datagrams, then revokes. Never clicks or
+/// types. Prints where the peer reported its screen and the grant latency.
+pub fn remote_test(ctx: &Ctx, target: &str) -> ExitCode {
+    let result = runtime().and_then(|rt| rt.block_on(remote_test_async(ctx, target)));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Next Screen/GrantAccepted/GrantRejected on the control stream, skipping
+/// anything else, within 3 s.
+async fn wait(
+    s: &mut mf_network::Session,
+) -> Result<Result<ControlMessage, String>, tokio::time::error::Elapsed> {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match s.control.recv().await {
+                Ok(Some(
+                    m @ (ControlMessage::Screen(_)
+                    | ControlMessage::GrantAccepted { .. }
+                    | ControlMessage::GrantRejected { .. }),
+                )) => return Ok(m),
+                Ok(Some(_)) => {}
+                Ok(None) => return Err("peer closed the control stream".to_owned()),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    })
+    .await
+}
+
+async fn remote_test_async(ctx: &Ctx, target: &str) -> Result<(), String> {
+    use mf_protocol::{Epoch, MotionDatagram, Point, Seq};
+    let reg = ctx.registry()?;
+    let addr = resolve(target).await?;
+    let ep = bind(ctx, 0)?;
+    let mut s = ep
+        .connect(addr, Mode::Normal, &ctx.device_name, &reg)
+        .await
+        .map_err(|e| e.to_string())?;
+    let screen = match wait(&mut s).await {
+        Ok(Ok(ControlMessage::Screen(r))) => r,
+        Ok(Ok(other)) => return Err(format!("expected Screen, got {other:?}")),
+        Ok(Err(e)) => return Err(e),
+        Err(_) => {
+            return Err(
+                "peer did not send its screen (is `mukiraflow-agent run` running there?)".into(),
+            );
+        }
+    };
+    println!(
+        "{} screen: {}x{} at ({},{})",
+        s.peer.name, screen.w, screen.h, screen.x, screen.y
+    );
+    let (cx, cy) = (screen.x + screen.w / 2, screen.y + screen.h / 2);
+    let r = (screen.w.min(screen.h) / 4).max(1);
+    // A fresh epoch per run, from the clock (0 is reserved).
+    let epoch = Epoch(
+        (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_secs()) as u32)
+            .max(1),
+    );
+    let t0 = Instant::now();
+    s.control
+        .send(&ControlMessage::Grant {
+            epoch,
+            entry: Point::new(cx, cy),
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    match wait(&mut s).await {
+        Ok(Ok(ControlMessage::GrantAccepted { epoch: e })) if e == epoch => {}
+        Ok(Ok(other)) => return Err(format!("grant not accepted: {other:?}")),
+        Ok(Err(e)) => return Err(e),
+        Err(_) => return Err("no answer to the grant".into()),
+    }
+    println!(
+        "grant accepted in {:.1} ms",
+        t0.elapsed().as_secs_f64() * 1e3
+    );
+    let corners = [
+        Point::new(cx - r, cy - r),
+        Point::new(cx + r, cy - r),
+        Point::new(cx + r, cy + r),
+        Point::new(cx - r, cy + r),
+        Point::new(cx - r, cy - r),
+    ];
+    let mut seq = 0u32;
+    let mut last = Point::new(cx, cy);
+    for c in corners {
+        // 30 steps per side at ~120 Hz.
+        for i in 1..=30 {
+            let p = Point::new(
+                last.x + (c.x - last.x) * i / 30,
+                last.y + (c.y - last.y) * i / 30,
+            );
+            seq += 1;
+            s.send_motion(&MotionDatagram {
+                epoch,
+                seq: Seq(seq),
+                pos: p,
+            })
+            .map_err(|e| e.to_string())?;
+            tokio::time::sleep(Duration::from_millis(8)).await;
+        }
+        last = c;
+        println!("  at ({}, {})", c.x, c.y);
+        // Heartbeat so the peer's 1 s watchdog stays fed.
+        s.control
+            .send(&ControlMessage::Heartbeat { sent_micros: 0 })
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    s.control
+        .send(&ControlMessage::Revoke { epoch })
+        .await
+        .map_err(|e| e.to_string())?;
+    s.close().await;
+    ep.wait_idle().await;
+    println!("done; control returned to {}", target);
+    Ok(())
+}
+
+/// The agent's main loop: input engine plus connection manager, until
+/// `shutdown` resolves. Everything injected is released on the way out.
+pub async fn run_agent(
+    ctx: Ctx,
     port: u16,
+    timings: mf_input_core::Timings,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
-    let ep = bind(ctx, port)?;
-    tracing::info!(
-        addr = %ep.local_addr().map_err(|e| e.to_string())?,
-        fingerprint = %ctx.identity.fingerprint(),
-        "listening for paired devices"
-    );
-    let mut shutdown = std::pin::pin!(shutdown);
-    loop {
-        let inc = tokio::select! {
-            () = &mut shutdown => break,
-            inc = ep.accept() => match inc { Some(i) => i, None => break },
-        };
-        // Reload per connection so `pair`/`revoke` take effect without a restart.
-        let reg = match ctx.registry() {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("device registry unreadable, refusing connection: {e}");
-                inc.refuse();
-                continue;
-            }
-        };
-        let name = ctx.device_name.clone();
-        tokio::spawn(async move {
-            let remote = inc.remote_address();
-            let mut s = match Endpoint::complete(inc, Mode::Normal, &name, &reg).await {
-                Ok(s) => s,
-                Err(e) => {
-                    tracing::warn!(%remote, "connection failed: {e}");
-                    return;
-                }
-            };
-            tracing::info!(%remote, peer = %s.peer.name, fingerprint = %s.peer.fingerprint,
-                version = %s.peer.version, "peer connected");
-            loop {
-                match s.control.recv().await {
-                    Ok(Some(ControlMessage::Heartbeat { sent_micros })) => {
-                        let ack = ControlMessage::HeartbeatAck {
-                            echoed_micros: sent_micros,
-                        };
-                        if s.control.send(&ack).await.is_err() {
-                            break;
-                        }
-                    }
-                    Ok(Some(ControlMessage::Goodbye) | None) => break,
-                    Ok(Some(other)) => {
-                        tracing::debug!(?other, "control message not handled before Milestone 3");
-                    }
-                    Err(e) => {
-                        tracing::warn!(peer = %s.peer.name, "control stream error: {e}");
-                        break;
-                    }
-                }
-            }
-            tracing::info!(peer = %s.peer.name, "peer disconnected");
-        });
-    }
-    ep.close();
-    ep.wait_idle().await;
+    let ep = bind(&ctx, port)?;
+    let (cap_tx, cap_rx) = tokio::sync::mpsc::channel(1024);
+    let (capture, injector) = crate::capture::start(cap_tx).await;
+    serve(ctx, ep, timings, capture, injector, cap_rx, shutdown).await;
     Ok(())
+}
+
+/// Run the engine and connection manager on a bound endpoint with the given
+/// capture and injection backends (tests pass scripted ones).
+pub async fn serve(
+    ctx: Ctx,
+    ep: Endpoint,
+    timings: mf_input_core::Timings,
+    capture: crate::capture::CaptureCtl,
+    injector: Option<Box<dyn mf_platform::input::Injector>>,
+    mut cap_rx: tokio::sync::mpsc::Receiver<mf_platform::input::CaptureEvent>,
+    shutdown: impl Future<Output = ()>,
+) {
+    use std::sync::Arc;
+    use tokio::sync::{mpsc, oneshot, watch};
+
+    if let Ok(addr) = ep.local_addr() {
+        tracing::info!(%addr, fingerprint = %ctx.identity.fingerprint(), "listening for paired devices");
+    }
+    let (engine_tx, engine_rx) = mpsc::channel(1024);
+    let engine = crate::engine::Engine::new(ctx.identity.fingerprint(), timings, capture, injector);
+    let (stop_engine, engine_stop_rx) = oneshot::channel();
+    let engine_task = tokio::spawn(engine.run(engine_rx, engine_stop_rx));
+    // Captured local input goes to the engine.
+    let fwd = engine_tx.clone();
+    let forwarder = tokio::spawn(async move {
+        while let Some(ev) = cap_rx.recv().await {
+            if fwd
+                .send(crate::engine::EngineIn::Capture(ev))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let (stop_peers, peers_stop_rx) = watch::channel(false);
+    let peers = tokio::spawn(crate::peers::run(
+        Arc::new(ctx),
+        ep.clone(),
+        engine_tx,
+        peers_stop_rx,
+    ));
+
+    shutdown.await;
+    // Engine first: it releases injected input and returns local control
+    // while the links can still carry Revoke/Goodbye.
+    let _ = stop_engine.send(());
+    let _ = engine_task.await;
+    forwarder.abort();
+    let _ = stop_peers.send(true);
+    let _ = peers.await;
+    ep.close();
+    let _ = tokio::time::timeout(Duration::from_secs(1), ep.wait_idle()).await;
 }
 
 #[cfg(test)]

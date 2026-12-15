@@ -12,6 +12,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use mf_protocol::Side;
+
 use crate::identity::Fingerprint;
 
 pub const REGISTRY_FILE: &str = "devices.json";
@@ -42,6 +44,13 @@ pub struct Device {
     pub paired_at: u64,
     #[serde(default)]
     pub revoked: bool,
+    /// Where this device's screen sits relative to ours. `None`: not
+    /// placed yet, so the pointer never crosses to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side: Option<Side>,
+    /// Last address it was reached at (`ip:port`), used to reconnect.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addr: Option<String>,
 }
 
 /// What the registry says about a peer key.
@@ -122,7 +131,31 @@ impl Registry {
                 name: name.to_owned(),
                 paired_at: now,
                 revoked: false,
+                side: None,
+                addr: None,
             }),
+        }
+    }
+
+    /// Place a device's screen. Returns false if it is not in the registry.
+    pub fn set_side(&mut self, fp: Fingerprint, side: Option<Side>) -> bool {
+        match self.devices.iter_mut().find(|d| d.fingerprint == fp) {
+            Some(d) => {
+                d.side = side;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Remember where a device was reached. Returns true if it changed.
+    pub fn set_addr(&mut self, fp: Fingerprint, addr: &str) -> bool {
+        match self.devices.iter_mut().find(|d| d.fingerprint == fp) {
+            Some(d) if d.addr.as_deref() != Some(addr) => {
+                d.addr = Some(addr.to_owned());
+                true
+            }
+            _ => false,
         }
     }
 
@@ -171,11 +204,23 @@ mod tests {
         reg.add_paired(a, "laptop");
         reg.add_paired(b, "parrot");
         assert!(reg.revoke(b));
+        assert!(reg.set_side(a, Some(Side::Right)));
+        assert!(reg.set_addr(a, "192.168.1.20:47800"));
+        assert!(!reg.set_addr(a, "192.168.1.20:47800"));
         reg.save(&path).unwrap();
 
         let reg = Registry::load(&path).unwrap();
         assert_eq!(reg.trust(a), Trust::Paired);
         assert_eq!(reg.trust(b), Trust::Revoked);
+        assert_eq!(reg.get(a).unwrap().side, Some(Side::Right));
+        assert_eq!(
+            reg.get(a).unwrap().addr.as_deref(),
+            Some("192.168.1.20:47800")
+        );
+        // Fields added in M3 are optional: an M2 registry still loads.
+        let old = r#"{"devices":[{"fingerprint":"abababababababababababababababababababababababababababababababab","name":"x","paired_at":1}]}"#;
+        let r: Registry = serde_json::from_str(old).unwrap();
+        assert_eq!(r.devices[0].side, None);
         assert_eq!(reg.find_by_prefix("ABAB-ab").len(), 1);
         assert!(reg.find_by_prefix("").is_empty());
     }

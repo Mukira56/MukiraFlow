@@ -1,15 +1,16 @@
 //! MukiraFlow platform layer.
 //!
-//! Milestone 1 contains read-only environment probing: it inspects the
-//! session, permissions and devices that later milestones depend on, and
-//! reports problems with actionable explanations. It never changes system
-//! state. Input capture/injection backends arrive in Milestone 3.
+//! * Read-only environment probing ([`probe`]): it inspects the session,
+//!   permissions and devices, and reports problems with actionable
+//!   explanations. It never changes system state.
+//! * Input injection and capture backends ([`input`]).
 
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(windows)]
 pub mod windows;
 
+pub mod input;
 mod parse;
 mod report;
 

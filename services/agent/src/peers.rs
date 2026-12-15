@@ -1,0 +1,302 @@
+//! Connection manager: keeps a live session to every paired device it can
+//! reach and plumbs each session into the input engine.
+//!
+//! * **Accept**: any paired, non-revoked device may connect.
+//! * **Dial**: every [`SCAN_INTERVAL`], each paired device with a known
+//!   address that is not connected is dialled, with exponential backoff
+//!   (1 s → 30 s) per device. Both sides dial, so a link comes back as soon
+//!   as either machine can reach the other; the engine drops the duplicate.
+//! * **Addresses** are learnt from every session. A session we dialled
+//!   proves the full `ip:port`. An inbound one proves only the IP: `ping`
+//!   and `pair` connect from throwaway ports, so the listening port already
+//!   on record (default 47800) is kept.
+//! * **Layout changes** (`mukiraflow-agent layout`) are picked up from the
+//!   registry on the same scan, without a restart.
+//!
+//! Per session, three reader tasks (control, input stream, motion
+//! datagrams) feed the engine, and two writer tasks drain the engine's
+//! bounded per-peer queues.
+
+use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use mf_network::{Endpoint, Fingerprint, Mode, Registry, Session, Trust};
+use mf_protocol::{ControlMessage, InputFrame, Side};
+use tokio::sync::{mpsc, watch};
+
+use crate::engine::{EngineIn, PeerId, PeerLink};
+use crate::net::Ctx;
+
+const SCAN_INTERVAL: Duration = Duration::from_secs(2);
+const BACKOFF_MIN: Duration = Duration::from_secs(1);
+const BACKOFF_MAX: Duration = Duration::from_secs(30);
+/// Per-peer outbound queues. Input is never coalesced: a full queue ends the
+/// session safely (see the engine), so it is sized well above any burst.
+const CONTROL_QUEUE: usize = 64;
+const INPUT_QUEUE: usize = 512;
+
+/// Stable small id for a peer, derived from its key.
+pub fn peer_id(fp: Fingerprint) -> PeerId {
+    u32::from_le_bytes([fp.0[0], fp.0[1], fp.0[2], fp.0[3]])
+}
+
+#[derive(Debug, Default)]
+struct Book {
+    /// Live sessions per device (briefly 2 while a duplicate is resolved).
+    connected: HashMap<Fingerprint, usize>,
+    dialing: HashSet<Fingerprint>,
+    /// Next allowed dial time and current backoff, per device.
+    backoff: HashMap<Fingerprint, (Instant, Duration)>,
+    sides: HashMap<Fingerprint, Option<Side>>,
+}
+
+pub async fn run(
+    ctx: Arc<Ctx>,
+    ep: Endpoint,
+    engine: mpsc::Sender<EngineIn>,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let book = Arc::new(Mutex::new(Book::default()));
+    let mut scan = tokio::time::interval(SCAN_INTERVAL);
+    scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = shutdown.changed() => break,
+            inc = ep.accept() => {
+                let Some(inc) = inc else { break };
+                let reg = match registry(&ctx) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        tracing::error!("device registry unreadable, refusing connection: {e}");
+                        inc.refuse();
+                        continue;
+                    }
+                };
+                let (ctx, engine, book) = (ctx.clone(), engine.clone(), book.clone());
+                tokio::spawn(async move {
+                    let remote = inc.remote_address();
+                    match Endpoint::complete(inc, Mode::Normal, &ctx.device_name, &reg).await {
+                        Ok(s) => attach(ctx, s, false, &reg, engine, book).await,
+                        Err(e) => tracing::warn!(%remote, "incoming connection failed: {e}"),
+                    }
+                });
+            }
+            _ = scan.tick() => scan_registry(&ctx, &ep, &engine, &book),
+        }
+    }
+}
+
+fn registry(ctx: &Ctx) -> Result<Registry, String> {
+    Registry::load(&ctx.registry_path()).map_err(|e| e.to_string())
+}
+
+/// Dial unconnected devices and forward layout changes.
+fn scan_registry(
+    ctx: &Arc<Ctx>,
+    ep: &Endpoint,
+    engine: &mpsc::Sender<EngineIn>,
+    book: &Arc<Mutex<Book>>,
+) {
+    let Ok(reg) = registry(ctx) else { return };
+    let now = Instant::now();
+    let Ok(mut b) = book.lock() else { return };
+    for d in &reg.devices {
+        if reg.trust(d.fingerprint) != Trust::Paired {
+            continue;
+        }
+        let fp = d.fingerprint;
+        if b.connected.get(&fp).copied().unwrap_or(0) > 0 {
+            if b.sides.get(&fp) != Some(&d.side) {
+                b.sides.insert(fp, d.side);
+                let _ = engine.try_send(EngineIn::PeerSide {
+                    id: peer_id(fp),
+                    side: d.side,
+                });
+            }
+            continue;
+        }
+        let Some(addr) = d.addr.as_deref().and_then(|a| a.parse::<SocketAddr>().ok()) else {
+            continue;
+        };
+        if b.dialing.contains(&fp) || b.backoff.get(&fp).is_some_and(|(t, _)| now < *t) {
+            continue;
+        }
+        b.dialing.insert(fp);
+        let (ctx, ep, engine, book, reg) = (
+            ctx.clone(),
+            ep.clone(),
+            engine.clone(),
+            book.clone(),
+            reg.clone(),
+        );
+        tokio::spawn(async move {
+            let result = ep.connect(addr, Mode::Normal, &ctx.device_name, &reg).await;
+            {
+                let Ok(mut b) = book.lock() else { return };
+                b.dialing.remove(&fp);
+                let next = match &result {
+                    Ok(_) => BACKOFF_MIN,
+                    Err(_) => b
+                        .backoff
+                        .get(&fp)
+                        .map_or(BACKOFF_MIN, |(_, d)| (*d * 2).min(BACKOFF_MAX)),
+                };
+                b.backoff.insert(fp, (Instant::now() + next, next));
+            }
+            match result {
+                Ok(s) if s.peer.fingerprint == fp => attach(ctx, s, true, &reg, engine, book).await,
+                Ok(s) => {
+                    // A different paired device answers at this address.
+                    tracing::warn!(%addr, "unexpected device at address; closing");
+                    s.close_with(0, b"wrong device");
+                }
+                Err(e) => tracing::debug!(%addr, "dial failed: {e}"),
+            }
+        });
+    }
+}
+
+/// Run one established session until it ends.
+async fn attach(
+    ctx: Arc<Ctx>,
+    session: Session,
+    dialed_by_me: bool,
+    reg: &Registry,
+    engine: mpsc::Sender<EngineIn>,
+    book: Arc<Mutex<Book>>,
+) {
+    let fp = session.peer.fingerprint;
+    let id = peer_id(fp);
+    let side = reg.get(fp).and_then(|d| d.side);
+    remember_addr(&ctx, fp, session.remote_address(), dialed_by_me);
+
+    let (link, peer, mut ctl_tx, mut ctl_rx) = session.split();
+    let conn_id = link.stable_id();
+    tracing::info!(peer = %peer.name, fingerprint = %fp, remote = %link.remote_address(),
+        dialed_by_me, "session established");
+    if let Ok(mut b) = book.lock() {
+        *b.connected.entry(fp).or_insert(0) += 1;
+        b.sides.insert(fp, side);
+        b.backoff.remove(&fp);
+    }
+
+    let (control_q, mut control_rx) = mpsc::channel::<ControlMessage>(CONTROL_QUEUE);
+    let (input_q, mut input_rx) = mpsc::channel::<InputFrame>(INPUT_QUEUE);
+    let mut tasks = tokio::task::JoinSet::new();
+
+    // Writers.
+    tasks.spawn(async move {
+        while let Some(m) = control_rx.recv().await {
+            if ctl_tx.send(&m).await.is_err() {
+                break;
+            }
+        }
+    });
+    let l = link.clone();
+    tasks.spawn(async move {
+        let Ok(mut tx) = l.open_input().await else {
+            return;
+        };
+        while let Some(f) = input_rx.recv().await {
+            if tx.send(&f).await.is_err() {
+                break;
+            }
+        }
+    });
+    // Readers.
+    let e = engine.clone();
+    tasks.spawn(async move {
+        loop {
+            match ctl_rx.recv().await {
+                Ok(Some(msg)) => {
+                    if e.send(EngineIn::Control { id, msg }).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    tracing::debug!("control stream ended: {err}");
+                    break;
+                }
+            }
+        }
+    });
+    let (e, l) = (engine.clone(), link.clone());
+    tasks.spawn(async move {
+        let Ok(mut rx) = l.accept_input().await else {
+            return;
+        };
+        loop {
+            match rx.recv().await {
+                Ok(Some(frame)) => {
+                    if e.send(EngineIn::Input { id, frame }).await.is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(err) => {
+                    // Malformed input is a protocol violation: end the session.
+                    tracing::warn!("input stream error: {err}");
+                    l.close_with(mf_network::transport::close::PROTOCOL, b"bad input");
+                    break;
+                }
+            }
+        }
+    });
+    let (e, l) = (engine.clone(), link.clone());
+    tasks.spawn(async move {
+        while let Ok(d) = l.recv_motion().await {
+            // Motion is lossy by design: if the engine is backed up, newer
+            // positions will follow.
+            let _ = e.try_send(EngineIn::Motion { id, d });
+        }
+    });
+
+    let up = EngineIn::PeerUp {
+        id,
+        name: peer.name.clone(),
+        side,
+        fingerprint: fp,
+        link: PeerLink {
+            link: link.clone(),
+            control: control_q,
+            input: input_q,
+            dialed_by_me,
+        },
+    };
+    if engine.send(up).await.is_ok() {
+        let reason = link.closed().await;
+        tracing::info!(peer = %peer.name, "session ended: {reason}");
+        let _ = engine.send(EngineIn::PeerDown { id, conn_id }).await;
+    }
+    tasks.abort_all();
+    if let Ok(mut b) = book.lock()
+        && let Some(n) = b.connected.get_mut(&fp)
+    {
+        *n = n.saturating_sub(1);
+    }
+}
+
+fn remember_addr(ctx: &Ctx, fp: Fingerprint, addr: SocketAddr, dialed_by_me: bool) {
+    let path = ctx.registry_path();
+    let Ok(mut reg) = Registry::load(&path) else {
+        return;
+    };
+    let addr = if dialed_by_me {
+        addr
+    } else {
+        let known_port = reg
+            .get(fp)
+            .and_then(|d| d.addr.as_deref())
+            .and_then(|a| a.parse::<SocketAddr>().ok())
+            .map_or(mf_network::transport::DEFAULT_PORT, |a| a.port());
+        SocketAddr::new(addr.ip(), known_port)
+    };
+    if reg.set_addr(fp, &addr.to_string())
+        && let Err(e) = reg.save(&path)
+    {
+        tracing::warn!("could not save peer address: {e}");
+    }
+}
