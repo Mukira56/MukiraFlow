@@ -16,6 +16,12 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
   Wayland). Windows: the system clipboard API.
 - `remote-test` also sets a test line on the peer's clipboard.
 
+- **`install` / `uninstall`** (Milestone 9, per user, no admin rights): copy
+  the agent to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\MukiraFlow`)
+  and start it at login: an XDG autostart entry on Linux, an `HKCU\…\Run`
+  value with a hidden console on Windows. Refuses to install over a running
+  agent. Uninstall keeps pairings.
+
 ### Changed
 - A device name given to `pair`, `ping` or `remote-test` is looked up on the
   LAN before DNS. A host name can match a device name with a different

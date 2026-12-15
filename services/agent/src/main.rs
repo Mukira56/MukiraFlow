@@ -12,6 +12,7 @@
 
 use std::process::ExitCode;
 
+mod autostart;
 mod capture;
 mod clipboard;
 #[cfg(test)]
@@ -32,6 +33,8 @@ usage: mukiraflow-agent <command>
 commands:
   run            start the agent (foreground)
   status         what the running agent is doing
+  install        copy this program to your user folder and start it at login
+  uninstall      stop starting at login (keeps pairings)
   release        make the running agent give back all input now
   probe [--json] report environment readiness; exit 2 if blockers found
   paths          show configuration and log locations
@@ -53,6 +56,19 @@ commands:
                  clipboard to a test line (no clicks/keys)
   --version      print version information";
 
+fn report(r: Result<String, String>) -> ExitCode {
+    match r {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     #[cfg(windows)]
     mf_platform::windows::enable_per_monitor_dpi_awareness();
@@ -68,6 +84,8 @@ fn main() -> ExitCode {
         ["devices"] => with_net(net::devices),
         ["discover"] => with_net(net::discover),
         ["status"] => net::status(),
+        ["install"] => report(autostart::install()),
+        ["uninstall"] => report(autostart::uninstall()),
         ["release"] => net::release(),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
         ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),

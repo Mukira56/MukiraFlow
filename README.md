@@ -47,6 +47,8 @@ Wayland), with an architecture built for more.
   screen, and the keyboard follows. Push it back to return. Ctrl+Alt+F12
   on Windows always takes control back. To test the Parrot side alone:
   `mukiraflow-agent remote-test parrot` from any paired machine.
+  To have it start by itself at login, run `mukiraflow-agent install`
+  once on each computer (no admin rights; `uninstall` undoes it).
   `mukiraflow-agent status` shows what a running agent is doing, and
   `mukiraflow-agent release` takes control back from a script.
 
