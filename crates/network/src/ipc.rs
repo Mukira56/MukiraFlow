@@ -12,6 +12,7 @@
 //! The input path never waits on IPC: the agent answers from snapshots.
 
 use std::io::{BufRead, BufReader, Write};
+#[cfg(not(windows))]
 use std::path::PathBuf;
 use std::time::Duration;
 
