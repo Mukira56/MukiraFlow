@@ -4,6 +4,41 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 6 (file transfer)
+- **`mukiraflow-agent send <device> <file>...`** sends files through the running
+  agent's existing link. The other computer saves them to
+  `Downloads/MukiraFlow` (`[files] dir`). The command reports "done" only
+  after the receiver has synced and renamed the file. 50 MB arrived in 2.2 s
+  over loopback QUIC on the test laptop (~23 MB/s, CPU-bound on an i5-6300U).
+- The receiver never overwrites (`name (1).ext`), reduces names to a safe
+  base name, enforces `[files] max_mb` (default 4096) and tells the sender
+  why it refused. `[files] enabled = false` refuses everything.
+
+### Added — Milestone 5 (clipboard, text)
+- **The clipboard follows the pointer.** When control moves to another
+  computer, that computer receives your clipboard text. When control comes
+  back, whatever was copied there comes back too. Nothing is sent otherwise,
+  and an unchanged item is never re-sent. `[clipboard] enabled = false` keeps
+  the clipboard on this computer.
+- Clipboard items use their own lowest-priority QUIC stream (kind `0x02`),
+  so a large copy never delays input. Limit 8 MiB.
+- Linux: wlr data-control (no window needed; verified on KDE Plasma 6.3
+  Wayland). Windows: the system clipboard API.
+- `remote-test` also sets a test line on the peer's clipboard.
+
+- **`install` / `uninstall`** (Milestone 9, per user, no admin rights): copy
+  the agent to `~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\MukiraFlow`)
+  and start it at login: an XDG autostart entry on Linux, an `HKCU\…\Run`
+  value with a hidden console on Windows. Refuses to install over a running
+  agent. Uninstall keeps pairings.
+
+### Changed
+- A device name given to `pair`, `ping` or `remote-test` is looked up on the
+  LAN before DNS. A host name can match a device name with a different
+  port.
+- The startup check no longer reports missing `/dev/input` read access as a
+  blocker on Wayland, where capture uses the InputCapture portal.
+
 ### Added — Milestone 2 (completion)
 - **LAN discovery (mDNS).** The agent announces itself while running or
   waiting to pair. Paired devices are found at their current address even

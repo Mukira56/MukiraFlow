@@ -12,10 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 mf-config.workspace = true
+directories.workspace = true
 mf-diagnostics.workspace = true
 mf-platform.workspace = true
 mf-protocol.workspace = true
 mf-network.workspace = true
+mf-ipc.workspace = true
 mf-input-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

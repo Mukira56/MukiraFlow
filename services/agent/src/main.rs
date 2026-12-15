@@ -12,7 +12,9 @@
 
 use std::process::ExitCode;
 
+mod autostart;
 mod capture;
+mod clipboard;
 #[cfg(test)]
 mod e2e_tests;
 mod engine;
@@ -31,7 +33,12 @@ usage: mukiraflow-agent <command>
 commands:
   run            start the agent (foreground)
   status         what the running agent is doing
+  install        copy this program to your user folder and start it at login
+  uninstall      stop starting at login (keeps pairings)
   release        make the running agent give back all input now
+  send <device> <file>...
+                 send files to a connected device (saved in its
+                 Downloads/MukiraFlow folder)
   probe [--json] report environment readiness; exit 2 if blockers found
   paths          show configuration and log locations
   identity       show this device's name and key fingerprint
@@ -45,11 +52,25 @@ commands:
                  stop trusting a paired device
   layout <fingerprint-prefix> <left|right|above|below|none>
                  say where a paired device's screen is
-  ping <host[:port]> [count]
+  ping <host[:port] | device name> [count]
                  authenticated round-trip test to a paired device
-  remote-test <host[:port]>
-                 move a paired device's pointer in a square (no clicks/keys)
+  remote-test <host[:port] | device name>
+                 move a paired device's pointer in a square and set its
+                 clipboard to a test line (no clicks/keys)
   --version      print version information";
+
+fn report(r: Result<String, String>) -> ExitCode {
+    match r {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 fn main() -> ExitCode {
     #[cfg(windows)]
@@ -66,7 +87,10 @@ fn main() -> ExitCode {
         ["devices"] => with_net(net::devices),
         ["discover"] => with_net(net::discover),
         ["status"] => net::status(),
+        ["install"] => report(autostart::install()),
+        ["uninstall"] => report(autostart::uninstall()),
         ["release"] => net::release(),
+        ["send", device, files @ ..] if !files.is_empty() => net::send_files(device, files),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
         ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),
         ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
@@ -198,13 +222,7 @@ fn run() -> ExitCode {
             Err(e) => tracing::error!(error = %e, "signal handling failed; stopping"),
         }
     };
-    match rt.block_on(net::run_agent(
-        ctx,
-        cfg.network.port,
-        cfg.network.discovery,
-        timings(&cfg),
-        shutdown,
-    )) {
+    match rt.block_on(net::run_agent(ctx, &cfg, timings(&cfg), shutdown)) {
         Ok(()) => {
             tracing::info!("agent stopped cleanly");
             ExitCode::SUCCESS

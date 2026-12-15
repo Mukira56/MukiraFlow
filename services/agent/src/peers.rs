@@ -26,7 +26,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mf_network::{Discovery, Endpoint, Fingerprint, Mode, Registry, Session, Trust};
+use mf_network::{
+    Discovery, Endpoint, Fingerprint, IncomingStream, Mode, Registry, Session, Trust,
+};
 use mf_protocol::{ControlMessage, InputFrame, Side};
 use tokio::sync::{mpsc, watch};
 
@@ -58,14 +60,60 @@ struct Book {
     sides: HashMap<Fingerprint, Option<Side>>,
 }
 
+/// Where files from paired devices go, and how large they may be.
+#[derive(Debug, Clone)]
+pub struct Inbox {
+    pub dir: std::path::PathBuf,
+    pub max_bytes: u64,
+}
+
+impl Inbox {
+    /// `None` when receiving is off or no folder can be found.
+    pub fn from_config(c: &mf_config::FilesConfig) -> Option<Self> {
+        if !c.enabled {
+            return None;
+        }
+        let dir = if c.dir.is_empty() {
+            directories::UserDirs::new()
+                .and_then(|u| u.download_dir().map(|d| d.join("MukiraFlow")))?
+        } else {
+            std::path::PathBuf::from(&c.dir)
+        };
+        Some(Self {
+            dir,
+            max_bytes: c.max_mb.saturating_mul(1 << 20),
+        })
+    }
+
+    async fn take(&self, f: mf_network::files::FileReceiver, from: &str) {
+        let (name, size) = (f.name().to_owned(), f.size());
+        if size > self.max_bytes {
+            tracing::warn!(%from, %name, size, max = self.max_bytes, "file refused: larger than [files] max_mb");
+            f.refuse(&format!(
+                "larger than its limit of {} MiB",
+                self.max_bytes >> 20
+            ))
+            .await;
+            return;
+        }
+        tracing::info!(%from, %name, size, "receiving file");
+        match f.save_into(&self.dir).await {
+            Ok(path) => tracing::info!(%from, path = %path.display(), size, "file received"),
+            Err(e) => tracing::warn!(%from, %name, "file not received: {e}"),
+        }
+    }
+}
+
 pub async fn run(
     ctx: Arc<Ctx>,
     ep: Endpoint,
     disc: Option<Arc<Discovery>>,
+    inbox: Option<Inbox>,
     engine: mpsc::Sender<EngineIn>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let book = Arc::new(Mutex::new(Book::default()));
+    let inbox = inbox.map(Arc::new);
     let mut scan = tokio::time::interval(SCAN_INTERVAL);
     scan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -81,16 +129,17 @@ pub async fn run(
                         continue;
                     }
                 };
-                let (ctx, engine, book) = (ctx.clone(), engine.clone(), book.clone());
+                let (ctx, engine, book, inbox) =
+                    (ctx.clone(), engine.clone(), book.clone(), inbox.clone());
                 tokio::spawn(async move {
                     let remote = inc.remote_address();
                     match Endpoint::complete(inc, Mode::Normal, &ctx.device_name, &reg).await {
-                        Ok(s) => attach(ctx, s, false, &reg, engine, book).await,
+                        Ok(s) => attach(ctx, s, false, &reg, engine, book, inbox).await,
                         Err(e) => tracing::warn!(%remote, "incoming connection failed: {e}"),
                     }
                 });
             }
-            _ = scan.tick() => scan_registry(&ctx, &ep, disc.as_deref(), &engine, &book),
+            _ = scan.tick() => scan_registry(&ctx, &ep, disc.as_deref(), inbox.as_ref(), &engine, &book),
         }
     }
 }
@@ -104,6 +153,7 @@ fn scan_registry(
     ctx: &Arc<Ctx>,
     ep: &Endpoint,
     disc: Option<&Discovery>,
+    inbox: Option<&Arc<Inbox>>,
     engine: &mpsc::Sender<EngineIn>,
     book: &Arc<Mutex<Book>>,
 ) {
@@ -142,12 +192,13 @@ fn scan_registry(
             continue;
         }
         b.dialing.insert(fp);
-        let (ctx, ep, engine, book, reg) = (
+        let (ctx, ep, engine, book, reg, inbox) = (
             ctx.clone(),
             ep.clone(),
             engine.clone(),
             book.clone(),
             reg.clone(),
+            inbox.cloned(),
         );
         tokio::spawn(async move {
             let result = ep.connect(addr, Mode::Normal, &ctx.device_name, &reg).await;
@@ -164,7 +215,9 @@ fn scan_registry(
                 b.backoff.insert(fp, (Instant::now() + next, next));
             }
             match result {
-                Ok(s) if s.peer.fingerprint == fp => attach(ctx, s, true, &reg, engine, book).await,
+                Ok(s) if s.peer.fingerprint == fp => {
+                    attach(ctx, s, true, &reg, engine, book, inbox).await;
+                }
                 Ok(s) => {
                     // A different paired device answers at this address.
                     tracing::warn!(%addr, "unexpected device at address; closing");
@@ -184,6 +237,7 @@ async fn attach(
     reg: &Registry,
     engine: mpsc::Sender<EngineIn>,
     book: Arc<Mutex<Book>>,
+    inbox: Option<Arc<Inbox>>,
 ) {
     let fp = session.peer.fingerprint;
     let id = peer_id(fp);
@@ -242,27 +296,47 @@ async fn attach(
             }
         }
     });
-    let (e, l) = (engine.clone(), link.clone());
+    // Incoming files, each on its own bidirectional stream.
+    let (l, from) = (link.clone(), peer.name.clone());
     tasks.spawn(async move {
-        let Ok(mut rx) = l.accept_input().await else {
-            return;
-        };
-        loop {
-            match rx.recv().await {
-                Ok(Some(frame)) => {
-                    if e.send(EngineIn::Input { id, frame }).await.is_err() {
-                        break;
-                    }
+        let mut files = tokio::task::JoinSet::new();
+        while let Ok(f) = l.accept_file().await {
+            match &inbox {
+                Some(inbox) => {
+                    let (inbox, from) = (inbox.clone(), from.clone());
+                    files.spawn(async move { inbox.take(f, &from).await });
                 }
-                Ok(None) => break,
-                Err(err) => {
-                    // Malformed input is a protocol violation: end the session.
-                    tracing::warn!("input stream error: {err}");
-                    l.close_with(mf_network::transport::close::PROTOCOL, b"bad input");
-                    break;
+                None => {
+                    tracing::info!(%from, name = f.name(), "file refused: receiving files is off");
+                    files.spawn(f.refuse("receiving files is turned off there"));
                 }
             }
         }
+        files.abort_all();
+    });
+    // Incoming unidirectional streams: the input stream, clipboard items.
+    let (e, l) = (engine.clone(), link.clone());
+    tasks.spawn(async move {
+        let mut readers = tokio::task::JoinSet::new();
+        while let Ok(stream) = l.accept_stream().await {
+            match stream {
+                IncomingStream::Input(rx) => {
+                    readers.spawn(read_input(rx, id, e.clone(), l.clone()));
+                }
+                IncomingStream::Clipboard(item) => {
+                    let e = e.clone();
+                    readers.spawn(async move {
+                        match item.text().await {
+                            Ok(text) => {
+                                let _ = e.send(EngineIn::ClipboardIn { id, text }).await;
+                            }
+                            Err(err) => tracing::warn!("clipboard item dropped: {err}"),
+                        }
+                    });
+                }
+            }
+        }
+        readers.abort_all();
     });
     let (e, l) = (engine.clone(), link.clone());
     tasks.spawn(async move {
@@ -297,6 +371,30 @@ async fn attach(
         }
         if let Some(v) = b.links.get_mut(&fp) {
             v.retain(|l| l.stable_id() != conn_id);
+        }
+    }
+}
+
+async fn read_input(
+    mut rx: mf_network::InputReceiver,
+    id: PeerId,
+    e: mpsc::Sender<EngineIn>,
+    l: mf_network::Link,
+) {
+    loop {
+        match rx.recv().await {
+            Ok(Some(frame)) => {
+                if e.send(EngineIn::Input { id, frame }).await.is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                // Malformed input is a protocol violation: end the session.
+                tracing::warn!("input stream error: {err}");
+                l.close_with(mf_network::transport::close::PROTOCOL, b"bad input");
+                break;
+            }
         }
     }
 }

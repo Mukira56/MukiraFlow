@@ -1,11 +1,11 @@
-//! Serves the local control interface (`mf_network::ipc`) while the agent
+//! Serves the local control interface (`mf_ipc`) while the agent
 //! runs. Each request is answered from a registry read or an engine
 //! snapshot; nothing here can block input.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use mf_network::ipc::{MAX_REQUEST, Request, Response};
+use mf_ipc::{MAX_REQUEST, Request, Response};
 use mf_network::{Discovery, Fingerprint, Registry, Trust};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
@@ -263,6 +263,47 @@ async fn answer(shared: &Shared, req: Request) -> Response {
             match reg.save(&path) {
                 Ok(()) => Response::ok(json!({ "fingerprint": fp.to_hex() })),
                 Err(e) => Response::err(e.to_string()),
+            }
+        }
+        Request::SendFile { device, path } => {
+            let path = std::path::PathBuf::from(path);
+            if !path.is_absolute() {
+                return Response::err("give the file's full path");
+            }
+            let meta = match std::fs::metadata(&path) {
+                Ok(m) if m.is_file() => m,
+                Ok(_) => return Response::err(format!("{} is not a file", path.display())),
+                Err(e) => return Response::err(format!("{}: {e}", path.display())),
+            };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                return Response::err("the file name is not valid UTF-8");
+            };
+            let (tx, rx) = oneshot::channel();
+            if shared
+                .engine
+                .send(EngineIn::FindPeer {
+                    who: device,
+                    reply: tx,
+                })
+                .await
+                .is_err()
+            {
+                return Response::err("input engine not running");
+            }
+            let (peer, link) = match rx.await {
+                Ok(Ok(found)) => found,
+                Ok(Err(e)) => return Response::err(e),
+                Err(_) => return Response::err("input engine not running"),
+            };
+            tracing::info!(to = %peer, %name, size = meta.len(), "sending file");
+            let t0 = std::time::Instant::now();
+            match link.send_file(&path, &name).await {
+                Ok(n) => {
+                    let secs = t0.elapsed().as_secs_f64();
+                    tracing::info!(to = %peer, %name, bytes = n, secs, "file sent");
+                    Response::ok(json!({ "to": peer, "name": name, "bytes": n, "secs": secs }))
+                }
+                Err(e) => Response::err(format!("{name} not sent: {e}")),
             }
         }
         Request::Emergency => match shared.engine.send(EngineIn::Emergency).await {

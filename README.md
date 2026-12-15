@@ -47,6 +47,8 @@ Wayland), with an architecture built for more.
   screen, and the keyboard follows. Push it back to return. Ctrl+Alt+F12
   on Windows always takes control back. To test the Parrot side alone:
   `mukiraflow-agent remote-test parrot` from any paired machine.
+  To have it start by itself at login, run `mukiraflow-agent install`
+  once on each computer (no admin rights; `uninstall` undoes it).
   `mukiraflow-agent status` shows what a running agent is doing, and
   `mukiraflow-agent release` takes control back from a script.
 
@@ -87,8 +89,8 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 | 2 | Identity, pairing, QUIC, agent IPC | done (pairing in the desktop app pending) |
 | 3 | Input capture and injection | Linux injection done (hardware-verified); Windows capture/injection built, untested on hardware; Linux capture pending |
 | 4 | Screen topology and edge switching | |
-| 5 | Clipboard | |
-| 6 | File transfer | |
+| 5 | Clipboard | text done (follows the pointer); images and files later |
+| 6 | File transfer | `send <device> <file>` done; drag-and-drop is M7 |
 | 7 | Drag and drop | |
 | 8 | Multi-device layouts | |
 | 9 | Hardening, installers, updates | |

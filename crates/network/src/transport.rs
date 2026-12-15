@@ -14,8 +14,8 @@
 //! Channels (see `docs/NETWORK_PROTOCOL.md`): one bidirectional control
 //! stream opened by the initiator, one unidirectional input stream per
 //! controller, and QUIC datagrams for motion. Every unidirectional stream
-//! starts with a one-byte [`StreamKind`] tag so later milestones can add
-//! clipboard and file streams.
+//! starts with a one-byte [`StreamKind`] tag: input, clipboard (file
+//! streams later).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -60,6 +60,57 @@ pub mod close {
 #[repr(u8)]
 pub enum StreamKind {
     Input = 1,
+    /// One clipboard item: a format byte, then the content until FIN.
+    Clipboard = 2,
+    /// One file, on a *bidirectional* stream: see [`crate::files`].
+    File = 3,
+}
+
+/// Clipboard formats on a [`StreamKind::Clipboard`] stream.
+pub mod clipboard_format {
+    /// UTF-8 text.
+    pub const TEXT: u8 = 0;
+}
+
+/// Largest clipboard item accepted (8 MiB, as `mf_platform::clipboard`).
+pub const MAX_CLIPBOARD: usize = 8 << 20;
+
+/// A unidirectional stream the peer opened.
+#[derive(Debug)]
+pub enum IncomingStream {
+    Input(InputReceiver),
+    Clipboard(ClipboardReceiver),
+}
+
+/// An incoming clipboard item; read it with [`ClipboardReceiver::text`].
+#[derive(Debug)]
+pub struct ClipboardReceiver {
+    recv: quinn::RecvStream,
+}
+
+impl ClipboardReceiver {
+    /// The whole item as text. Oversized, non-text or invalid UTF-8 items
+    /// are protocol errors (the stream is dropped, the session survives).
+    pub async fn text(mut self) -> Result<String, NetError> {
+        let mut fmt = [0u8; 1];
+        self.recv
+            .read_exact(&mut fmt)
+            .await
+            .map_err(|_| NetError::Protocol("clipboard stream ended early".into()))?;
+        if fmt[0] != clipboard_format::TEXT {
+            return Err(NetError::Protocol(format!(
+                "unknown clipboard format {}",
+                fmt[0]
+            )));
+        }
+        let bytes = self
+            .recv
+            .read_to_end(MAX_CLIPBOARD)
+            .await
+            .map_err(|e| NetError::Protocol(format!("clipboard: {e}")))?;
+        String::from_utf8(bytes)
+            .map_err(|_| NetError::Protocol("clipboard text is not UTF-8".into()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +148,9 @@ pub enum NetError {
     Read(#[from] quinn::ReadError),
     #[error("datagram: {0}")]
     Datagram(#[from] quinn::SendDatagramError),
+    /// An outcome the other computer reported (refused, could not store).
+    #[error("{0}")]
+    Peer(String),
     #[error("protocol violation: {0}")]
     Protocol(String),
     #[error("malformed frame: {0}")]
@@ -569,6 +623,22 @@ impl Session {
         self.link.accept_input().await
     }
 
+    pub async fn accept_stream(&self) -> Result<IncomingStream, NetError> {
+        self.link.accept_stream().await
+    }
+
+    pub async fn send_clipboard_text(&self, text: &str) -> Result<(), NetError> {
+        self.link.send_clipboard_text(text).await
+    }
+
+    pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
+        self.link.send_file(path, name).await
+    }
+
+    pub async fn accept_file(&self) -> Result<crate::files::FileReceiver, NetError> {
+        self.link.accept_file().await
+    }
+
     pub fn send_motion(&self, m: &MotionDatagram) -> Result<(), NetError> {
         self.link.send_motion(m)
     }
@@ -659,6 +729,103 @@ impl Link {
             send,
             out: Vec::with_capacity(64),
         })
+    }
+
+    /// Send one clipboard text item on its own low-priority stream, so a
+    /// large copy never delays input.
+    pub async fn send_clipboard_text(&self, text: &str) -> Result<(), NetError> {
+        if text.len() > MAX_CLIPBOARD {
+            return Err(NetError::Protocol("clipboard text too large".into()));
+        }
+        let mut send = self.conn.open_uni().await?;
+        // Below input, above file transfers.
+        let _ = send.set_priority(i32::MIN + 1);
+        send.write_all(&[StreamKind::Clipboard as u8, clipboard_format::TEXT])
+            .await?;
+        send.write_all(text.as_bytes()).await?;
+        send.finish()
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Send the file at `path` as `name` on its own lowest-priority stream.
+    /// Returns the number of bytes sent once the peer has *stored* them all
+    /// (its answer comes after the file is synced and renamed), or an error
+    /// if the peer refused, failed, or the link broke.
+    pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
+        use tokio::io::AsyncReadExt;
+        let mut file = tokio::fs::File::open(path).await?;
+        let size = file.metadata().await?.len();
+        let header = crate::files::encode_header(name, size)?;
+        let (mut send, mut answer) = self.conn.open_bi().await?;
+        let _ = send.set_priority(i32::MIN);
+        send.write_all(&[StreamKind::File as u8]).await?;
+        send.write_all(&header).await?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut sent: u64 = 0;
+        while sent < size {
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                return Err(NetError::Protocol("file shrank while sending".into()));
+            }
+            let n = n.min(usize::try_from(size - sent).unwrap_or(usize::MAX));
+            if let Err(e) = send.write_all(&buf[..n]).await {
+                // The receiver stopped us: its answer says why.
+                let why =
+                    tokio::time::timeout(Duration::from_secs(2), answer.read_to_end(1024)).await;
+                return match why {
+                    Ok(Ok(reply)) => crate::files::parse_answer(&reply).and(Err(
+                        NetError::Protocol("the transfer was interrupted".into()),
+                    )),
+                    _ => Err(e.into()),
+                };
+            }
+            sent += n as u64;
+        }
+        send.finish()
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        let reply = answer
+            .read_to_end(1024)
+            .await
+            .map_err(|e| NetError::Protocol(format!("no answer from the other computer: {e}")))?;
+        crate::files::parse_answer(&reply).map(|()| sent)
+    }
+
+    /// Wait for the next file the peer sends.
+    pub async fn accept_file(&self) -> Result<crate::files::FileReceiver, NetError> {
+        let (reply, mut recv) = self.conn.accept_bi().await?;
+        let mut kind = [0u8; 1];
+        recv.read_exact(&mut kind)
+            .await
+            .map_err(|_| NetError::Protocol("stream ended before kind byte".into()))?;
+        if kind[0] != StreamKind::File as u8 {
+            return Err(NetError::Protocol(format!(
+                "unknown stream kind {}",
+                kind[0]
+            )));
+        }
+        crate::files::FileReceiver::read_header(recv, reply).await
+    }
+
+    /// Wait for the next unidirectional stream from the peer.
+    pub async fn accept_stream(&self) -> Result<IncomingStream, NetError> {
+        let mut recv = self.conn.accept_uni().await?;
+        let mut kind = [0u8; 1];
+        recv.read_exact(&mut kind).await.map_err(|e| match e {
+            quinn::ReadExactError::ReadError(r) => NetError::Read(r),
+            quinn::ReadExactError::FinishedEarly(_) => {
+                NetError::Protocol("stream ended before kind byte".into())
+            }
+        })?;
+        match kind[0] {
+            k if k == StreamKind::Input as u8 => Ok(IncomingStream::Input(InputReceiver {
+                reader: FrameReader::new(recv, FrameLimit::INPUT),
+            })),
+            k if k == StreamKind::Clipboard as u8 => {
+                Ok(IncomingStream::Clipboard(ClipboardReceiver { recv }))
+            }
+            k => Err(NetError::Protocol(format!("unknown stream kind {k}"))),
+        }
     }
 
     /// Receiver side: wait for the peer's input stream.

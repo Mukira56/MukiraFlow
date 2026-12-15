@@ -10,6 +10,7 @@ pub mod linux;
 #[cfg(windows)]
 pub mod windows;
 
+pub mod clipboard;
 pub mod input;
 mod parse;
 mod report;

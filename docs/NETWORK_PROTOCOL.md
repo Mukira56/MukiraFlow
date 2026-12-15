@@ -53,8 +53,8 @@ Transport, pairing and trust: `crates/network` (Milestone 2).
 | control | bidirectional stream 0 | 64 KiB | `ControlMessage` |
 | input | unidirectional stream, controller → receiver, kind byte `0x01` | 64 B | `InputFrame` |
 | motion | datagrams | 64 B | `MotionDatagram` |
-| clipboard | per-transfer streams | M5 | — |
-| files | per-transfer streams | M6 | — |
+| clipboard | one unidirectional stream per item, kind byte `0x02`, lowest priority | 8 MiB | format byte (`0` = UTF-8 text), then the content until FIN |
+| files | one **bidirectional** stream per file, kind byte `0x03`, lowest priority | `[files] max_mb` (default 4096 MiB) | sender: `size u64 LE`, `name_len u16 LE`, UTF-8 name (≤ 255 B), then exactly `size` bytes, FIN. Receiver: status byte (`0` stored, `1` failed, `2` refused) + reason, FIN, sent only after the file is synced and renamed |
 
 Every unidirectional stream starts with one *stream kind* byte so that
 later milestones can add clipboard and file streams. An unknown kind is a
