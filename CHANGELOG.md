@@ -4,6 +4,19 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — desktop app
+- **New desktop app screens** following `apps/desktop/DESIGN.md`:
+  * **Desk**: a to-scale plan of this screen and its neighbours, where the
+    crossing edge lights up while control is away. Clicking an empty side
+    places a device there.
+  * **Devices**: paired, revoked and nearby devices, with revocation that
+    asks for confirmation in place.
+  * A full-width **Take back control** button whenever control is away.
+  * A plain **agent not running** screen with the command to start the agent.
+- Light and dark themes; narrow layout below 720 px. In a browser,
+  `npm run dev` shows a mock agent (`?scenario=idle|controlling|controlled|unplaced|empty|down`,
+  `&screen=devices`), so the UI can be checked without the agent.
+
 ### Added — Milestone 6 (file transfer)
 - **`mukiraflow-agent send <device> <file>...`** sends files through the running
   agent's existing link. The other computer saves them to

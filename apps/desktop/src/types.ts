@@ -66,3 +66,59 @@ export interface AppInfo {
   version: string;
   protocol: string;
 }
+
+// Mirrors services/agent/src/ipc.rs and engine::EngineStatus. Keep in sync.
+
+export type Side = "left" | "right" | "above" | "below";
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type Mode = "idle" | "local" | "switching" | "controlling" | "controlled" | "recovering";
+
+export interface PeerStatus {
+  fingerprint: string;
+  name: string;
+  side: Side | null;
+  screen: Rect | null;
+  rtt_ms: number | null;
+}
+
+export interface EngineStatus {
+  capture: string;
+  injection: boolean;
+  desktop: Rect;
+  mode: Mode;
+  with: string | null;
+  peers: PeerStatus[];
+}
+
+export interface AgentStatus {
+  version: string;
+  device: string;
+  fingerprint: string;
+  discovery: boolean;
+  engine: EngineStatus | null;
+}
+
+export type Trust = "paired" | "revoked" | "unknown";
+
+export interface Device {
+  fingerprint: string;
+  short: string;
+  name: string;
+  trust: Trust;
+  side: Side | null;
+  addr: string | null;
+  online: boolean;
+  lan_addr: string | null;
+}
+
+export interface AgentError {
+  kind: "not_running" | "refused" | "failed";
+  message: string;
+}
