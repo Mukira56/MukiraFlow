@@ -74,6 +74,12 @@ pub enum EngineIn {
     Status(tokio::sync::oneshot::Sender<EngineStatus>),
     /// Release everything and take local control back (UI button).
     Emergency,
+    /// The link to a connected peer, by name (case-insensitive) or
+    /// fingerprint prefix.
+    FindPeer {
+        who: String,
+        reply: tokio::sync::oneshot::Sender<Result<(String, Link), String>>,
+    },
     /// A clipboard item from a peer.
     ClipboardIn {
         id: PeerId,
@@ -253,11 +259,31 @@ impl Engine {
                 let _ = reply.send(self.status());
             }
             EngineIn::Emergency => self.emergency("requested from the app"),
+            EngineIn::FindPeer { who, reply } => {
+                let _ = reply.send(self.find_peer(&who));
+            }
             EngineIn::ClipboardIn { id, text } => {
                 if let (Some(c), Some(p)) = (&self.clip, self.peers.get(&id)) {
                     c.received(text, p.name.clone());
                 }
             }
+        }
+    }
+
+    fn find_peer(&self, who: &str) -> Result<(String, Link), String> {
+        let want = who.to_lowercase().replace('-', "");
+        let hits: Vec<&Peer> = self
+            .peers
+            .values()
+            .filter(|p| {
+                p.name.to_lowercase() == who.to_lowercase()
+                    || (!want.is_empty() && p.fingerprint.to_hex().starts_with(&want))
+            })
+            .collect();
+        match hits.as_slice() {
+            [p] => Ok((p.name.clone(), p.link.link.clone())),
+            [] => Err(format!("{who} is not connected")),
+            _ => Err(format!("{who} matches more than one connected device")),
         }
     }
 

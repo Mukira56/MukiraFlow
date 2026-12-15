@@ -62,6 +62,8 @@ pub enum StreamKind {
     Input = 1,
     /// One clipboard item: a format byte, then the content until FIN.
     Clipboard = 2,
+    /// One file, on a *bidirectional* stream: see [`crate::files`].
+    File = 3,
 }
 
 /// Clipboard formats on a [`StreamKind::Clipboard`] stream.
@@ -146,6 +148,9 @@ pub enum NetError {
     Read(#[from] quinn::ReadError),
     #[error("datagram: {0}")]
     Datagram(#[from] quinn::SendDatagramError),
+    /// An outcome the other computer reported (refused, could not store).
+    #[error("{0}")]
+    Peer(String),
     #[error("protocol violation: {0}")]
     Protocol(String),
     #[error("malformed frame: {0}")]
@@ -626,6 +631,14 @@ impl Session {
         self.link.send_clipboard_text(text).await
     }
 
+    pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
+        self.link.send_file(path, name).await
+    }
+
+    pub async fn accept_file(&self) -> Result<crate::files::FileReceiver, NetError> {
+        self.link.accept_file().await
+    }
+
     pub fn send_motion(&self, m: &MotionDatagram) -> Result<(), NetError> {
         self.link.send_motion(m)
     }
@@ -725,13 +738,73 @@ impl Link {
             return Err(NetError::Protocol("clipboard text too large".into()));
         }
         let mut send = self.conn.open_uni().await?;
-        let _ = send.set_priority(i32::MIN);
+        // Below input, above file transfers.
+        let _ = send.set_priority(i32::MIN + 1);
         send.write_all(&[StreamKind::Clipboard as u8, clipboard_format::TEXT])
             .await?;
         send.write_all(text.as_bytes()).await?;
         send.finish()
             .map_err(|e| NetError::Protocol(e.to_string()))?;
         Ok(())
+    }
+
+    /// Send the file at `path` as `name` on its own lowest-priority stream.
+    /// Returns the number of bytes sent once the peer has *stored* them all
+    /// (its answer comes after the file is synced and renamed), or an error
+    /// if the peer refused, failed, or the link broke.
+    pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
+        use tokio::io::AsyncReadExt;
+        let mut file = tokio::fs::File::open(path).await?;
+        let size = file.metadata().await?.len();
+        let header = crate::files::encode_header(name, size)?;
+        let (mut send, mut answer) = self.conn.open_bi().await?;
+        let _ = send.set_priority(i32::MIN);
+        send.write_all(&[StreamKind::File as u8]).await?;
+        send.write_all(&header).await?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut sent: u64 = 0;
+        while sent < size {
+            let n = file.read(&mut buf).await?;
+            if n == 0 {
+                return Err(NetError::Protocol("file shrank while sending".into()));
+            }
+            let n = n.min(usize::try_from(size - sent).unwrap_or(usize::MAX));
+            if let Err(e) = send.write_all(&buf[..n]).await {
+                // The receiver stopped us: its answer says why.
+                let why =
+                    tokio::time::timeout(Duration::from_secs(2), answer.read_to_end(1024)).await;
+                return match why {
+                    Ok(Ok(reply)) => crate::files::parse_answer(&reply).and(Err(
+                        NetError::Protocol("the transfer was interrupted".into()),
+                    )),
+                    _ => Err(e.into()),
+                };
+            }
+            sent += n as u64;
+        }
+        send.finish()
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        let reply = answer
+            .read_to_end(1024)
+            .await
+            .map_err(|e| NetError::Protocol(format!("no answer from the other computer: {e}")))?;
+        crate::files::parse_answer(&reply).map(|()| sent)
+    }
+
+    /// Wait for the next file the peer sends.
+    pub async fn accept_file(&self) -> Result<crate::files::FileReceiver, NetError> {
+        let (reply, mut recv) = self.conn.accept_bi().await?;
+        let mut kind = [0u8; 1];
+        recv.read_exact(&mut kind)
+            .await
+            .map_err(|_| NetError::Protocol("stream ended before kind byte".into()))?;
+        if kind[0] != StreamKind::File as u8 {
+            return Err(NetError::Protocol(format!(
+                "unknown stream kind {}",
+                kind[0]
+            )));
+        }
+        crate::files::FileReceiver::read_header(recv, reply).await
     }
 
     /// Wait for the next unidirectional stream from the peer.

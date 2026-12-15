@@ -90,7 +90,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 | 3 | Input capture and injection | Linux injection done (hardware-verified); Windows capture/injection built, untested on hardware; Linux capture pending |
 | 4 | Screen topology and edge switching | |
 | 5 | Clipboard | text done (follows the pointer); images and files later |
-| 6 | File transfer | |
+| 6 | File transfer | `send <device> <file>` done; drag-and-drop is M7 |
 | 7 | Drag and drop | |
 | 8 | Multi-device layouts | |
 | 9 | Hardening, installers, updates | |

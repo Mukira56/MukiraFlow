@@ -2142,6 +2142,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "mf-ipc"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "mf-protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "mf-network"
 version = "0.1.0"
 dependencies = [
@@ -2257,10 +2268,12 @@ dependencies = [
 name = "mukiraflow-agent"
 version = "0.1.0"
 dependencies = [
+ "directories",
  "libc",
  "mf-config",
  "mf-diagnostics",
  "mf-input-core",
+ "mf-ipc",
  "mf-network",
  "mf-platform",
  "mf-protocol",
@@ -2275,7 +2288,7 @@ dependencies = [
 name = "mukiraflow-desktop"
 version = "0.1.0"
 dependencies = [
- "mf-network",
+ "mf-ipc",
  "mf-platform",
  "mf-protocol",
  "serde",

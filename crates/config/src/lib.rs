@@ -53,6 +53,7 @@ pub struct Config {
     pub input: InputConfig,
     pub network: NetworkConfig,
     pub clipboard: ClipboardConfig,
+    pub files: FilesConfig,
     pub logging: LoggingConfig,
 }
 
@@ -62,6 +63,27 @@ pub struct ClipboardConfig {
     /// Share clipboard text with the computer the pointer moves to (and
     /// back). Off: the clipboard never leaves this computer.
     pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct FilesConfig {
+    /// Accept files sent from paired computers.
+    pub enabled: bool,
+    /// Where received files go. Empty: `Downloads/MukiraFlow`.
+    pub dir: String,
+    /// Largest file accepted, in MiB.
+    pub max_mb: u64,
+}
+
+impl Default for FilesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            dir: String::new(),
+            max_mb: 4096,
+        }
+    }
 }
 
 impl Default for ClipboardConfig {

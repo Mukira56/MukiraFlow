@@ -6,6 +6,7 @@ members = [
     "crates/config",
     "crates/diagnostics",
     "crates/network",
+    "crates/ipc",
     "platform",
     "services/agent",
     "apps/desktop/src-tauri",
@@ -23,6 +24,7 @@ mf-input-core = { path = "crates/input-core" }
 mf-config = { path = "crates/config" }
 mf-diagnostics = { path = "crates/diagnostics" }
 mf-network = { path = "crates/network" }
+mf-ipc = { path = "crates/ipc" }
 mf-platform = { path = "platform" }
 
 serde = { version = "1", features = ["derive"] }

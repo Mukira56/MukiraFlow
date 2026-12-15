@@ -58,8 +58,9 @@ fn desktop_entry(bin: &Path) -> String {
 }
 
 /// The agent's control socket answers: one is already running.
+#[cfg(target_os = "linux")]
 fn agent_running() -> bool {
-    mf_network::ipc::request(&mf_network::ipc::Request::Status).is_ok()
+    mf_ipc::request(&mf_ipc::Request::Status).is_ok()
 }
 
 #[cfg(target_os = "linux")]

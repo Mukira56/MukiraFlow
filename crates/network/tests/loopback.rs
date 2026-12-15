@@ -122,6 +122,32 @@ async fn paired_peers_handshake_and_exchange_input() {
     let too_big = "x".repeat(mf_network::transport::MAX_CLIPBOARD + 1);
     assert!(c.send_clipboard_text(&too_big).await.is_err());
 
+    // Files: saved under a safe name, never overwriting, all bytes intact.
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("src.bin");
+    let data: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &data).unwrap();
+    let inbox = dir.path().join("inbox");
+    std::fs::create_dir(&inbox).unwrap();
+    std::fs::write(inbox.join("passwd"), b"existing").unwrap();
+    let (sent, saved) = tokio::join!(c.send_file(&src, "../../etc/passwd"), async {
+        let f = s.accept_file().await.unwrap();
+        assert_eq!(f.name(), "../../etc/passwd");
+        assert_eq!(f.size(), data.len() as u64);
+        f.save_into(&inbox).await.unwrap()
+    });
+    assert_eq!(sent.unwrap(), data.len() as u64);
+    assert_eq!(saved, inbox.join("passwd (1)"));
+    assert_eq!(std::fs::read(&saved).unwrap(), data);
+    assert_eq!(std::fs::read(inbox.join("passwd")).unwrap(), b"existing");
+    // A refused file reports an error to the sender and leaves nothing.
+    let (sent, ()) = tokio::join!(c.send_file(&src, "refused.bin"), async {
+        s.accept_file().await.unwrap().refuse("too large").await;
+    });
+    let err = sent.unwrap_err().to_string();
+    assert!(err.contains("refused the file: too large"), "{err}");
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 2);
+
     c.close().await;
     assert!(matches!(
         s.control.recv().await.unwrap(),

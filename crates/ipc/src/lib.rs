@@ -1,6 +1,7 @@
 //! Local control interface between a running agent and the CLI / desktop
 //! app: one JSON request line, one JSON response line, then the connection
-//! closes. Shared here so the agent (server) and the app (client) agree.
+//! closes. A crate of its own so the desktop app links no network or
+//! crypto code; the agent (server) and the app (client) share it.
 //!
 //! * Linux: Unix socket `$XDG_RUNTIME_DIR/mukiraflow/agent.sock`. The
 //!   runtime directory belongs to the user (0700) and the socket's own
@@ -38,6 +39,9 @@ pub enum Request {
     Revoke { fingerprint: String },
     /// Release everything and take local control back.
     Emergency,
+    /// Send a file (absolute path on this computer) to a connected device,
+    /// by name or fingerprint prefix. Answers when the file has arrived.
+    SendFile { device: String, path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,7 +122,12 @@ pub fn request(req: &Request) -> Result<serde_json::Value, IpcError> {
 pub fn request_at(endpoint: &str, req: &Request) -> Result<serde_json::Value, IpcError> {
     let mut line = serde_json::to_string(req).map_err(|e| IpcError::Bad(e.to_string()))?;
     line.push('\n');
-    let reply = exchange(endpoint, line.as_bytes())?;
+    // A file transfer answers when it is done; everything else within 5 s.
+    let timeout = match req {
+        Request::SendFile { .. } => None,
+        _ => Some(Duration::from_secs(5)),
+    };
+    let reply = exchange(endpoint, line.as_bytes(), timeout)?;
     let resp: Response =
         serde_json::from_str(reply.trim_end()).map_err(|e| IpcError::Bad(e.to_string()))?;
     if resp.ok {
@@ -131,7 +140,7 @@ pub fn request_at(endpoint: &str, req: &Request) -> Result<serde_json::Value, Ip
 }
 
 #[cfg(unix)]
-fn exchange(endpoint: &str, line: &[u8]) -> Result<String, IpcError> {
+fn exchange(endpoint: &str, line: &[u8], timeout: Option<Duration>) -> Result<String, IpcError> {
     use std::os::unix::net::UnixStream;
     let mut s = UnixStream::connect(endpoint).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused => {
@@ -139,7 +148,7 @@ fn exchange(endpoint: &str, line: &[u8]) -> Result<String, IpcError> {
         }
         _ => IpcError::Io(e),
     })?;
-    s.set_read_timeout(Some(Duration::from_secs(5)))?;
+    s.set_read_timeout(timeout)?;
     s.set_write_timeout(Some(Duration::from_secs(5)))?;
     s.write_all(line)?;
     let mut out = String::new();
@@ -148,7 +157,7 @@ fn exchange(endpoint: &str, line: &[u8]) -> Result<String, IpcError> {
 }
 
 #[cfg(windows)]
-fn exchange(endpoint: &str, line: &[u8]) -> Result<String, IpcError> {
+fn exchange(endpoint: &str, line: &[u8], _timeout: Option<Duration>) -> Result<String, IpcError> {
     // A named pipe opens like a file. Busy instances are retried briefly.
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     let mut f = loop {

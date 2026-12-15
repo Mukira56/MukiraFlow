@@ -7,11 +7,10 @@
 //!   control/input streams and motion datagrams.
 //! * [`pairing`] and [`sas`]: user-confirmed pairing against MITM.
 //!
-//! `ipc` is the local control interface shared by the agent and the app.
 
 pub mod discovery;
+pub mod files;
 pub mod identity;
-pub mod ipc;
 pub mod pairing;
 pub mod registry;
 pub mod sas;

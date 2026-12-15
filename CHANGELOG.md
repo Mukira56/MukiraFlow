@@ -4,6 +4,16 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 6 (file transfer)
+- **`mukiraflow-agent send <device> <file>...`** sends files through the running
+  agent's existing link. The other computer saves them to
+  `Downloads/MukiraFlow` (`[files] dir`). The command reports "done" only
+  after the receiver has synced and renamed the file. 50 MB arrived in 2.2 s
+  over loopback QUIC on the test laptop (~23 MB/s, CPU-bound on an i5-6300U).
+- The receiver never overwrites (`name (1).ext`), reduces names to a safe
+  base name, enforces `[files] max_mb` (default 4096) and tells the sender
+  why it refused. `[files] enabled = false` refuses everything.
+
 ### Added — Milestone 5 (clipboard, text)
 - **The clipboard follows the pointer.** When control moves to another
   computer, that computer receives your clipboard text. When control comes

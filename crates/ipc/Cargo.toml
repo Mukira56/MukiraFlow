@@ -1,0 +1,19 @@
+[package]
+name = "mf-ipc"
+description = "MukiraFlow local control interface (agent <-> CLI / desktop app). No network or crypto dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mf-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[lints]
+workspace = true

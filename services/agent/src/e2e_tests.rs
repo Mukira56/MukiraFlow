@@ -118,9 +118,7 @@ impl Prepared {
         let task = tokio::spawn(net::serve(
             self.ctx,
             self.ep,
-            None,
-            None,
-            false,
+            crate::net::ServeOptions::default(),
             Timings::default(),
             capture,
             Some(injector),

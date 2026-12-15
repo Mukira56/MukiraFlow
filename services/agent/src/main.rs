@@ -36,6 +36,9 @@ commands:
   install        copy this program to your user folder and start it at login
   uninstall      stop starting at login (keeps pairings)
   release        make the running agent give back all input now
+  send <device> <file>...
+                 send files to a connected device (saved in its
+                 Downloads/MukiraFlow folder)
   probe [--json] report environment readiness; exit 2 if blockers found
   paths          show configuration and log locations
   identity       show this device's name and key fingerprint
@@ -87,6 +90,7 @@ fn main() -> ExitCode {
         ["install"] => report(autostart::install()),
         ["uninstall"] => report(autostart::uninstall()),
         ["release"] => net::release(),
+        ["send", device, files @ ..] if !files.is_empty() => net::send_files(device, files),
         ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
         ["layout", prefix, side] => with_net(|c| net::layout(c, prefix, side)),
         ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
@@ -218,14 +222,7 @@ fn run() -> ExitCode {
             Err(e) => tracing::error!(error = %e, "signal handling failed; stopping"),
         }
     };
-    match rt.block_on(net::run_agent(
-        ctx,
-        cfg.network.port,
-        cfg.network.discovery,
-        cfg.clipboard.enabled,
-        timings(&cfg),
-        shutdown,
-    )) {
+    match rt.block_on(net::run_agent(ctx, &cfg, timings(&cfg), shutdown)) {
         Ok(()) => {
             tracing::info!("agent stopped cleanly");
             ExitCode::SUCCESS

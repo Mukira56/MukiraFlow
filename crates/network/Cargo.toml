@@ -16,7 +16,7 @@ bytes = "1"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util"] }
+tokio = { workspace = true, features = ["net", "io-util", "fs"] }
 tracing.workspace = true
 mdns-sd.workspace = true
 
