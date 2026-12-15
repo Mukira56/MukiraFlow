@@ -13,6 +13,7 @@
 use std::process::ExitCode;
 
 mod capture;
+mod clipboard;
 #[cfg(test)]
 mod e2e_tests;
 mod engine;
@@ -45,10 +46,11 @@ commands:
                  stop trusting a paired device
   layout <fingerprint-prefix> <left|right|above|below|none>
                  say where a paired device's screen is
-  ping <host[:port]> [count]
+  ping <host[:port] | device name> [count]
                  authenticated round-trip test to a paired device
-  remote-test <host[:port]>
-                 move a paired device's pointer in a square (no clicks/keys)
+  remote-test <host[:port] | device name>
+                 move a paired device's pointer in a square and set its
+                 clipboard to a test line (no clicks/keys)
   --version      print version information";
 
 fn main() -> ExitCode {
@@ -202,6 +204,7 @@ fn run() -> ExitCode {
         ctx,
         cfg.network.port,
         cfg.network.discovery,
+        cfg.clipboard.enabled,
         timings(&cfg),
         shutdown,
     )) {

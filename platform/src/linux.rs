@@ -140,38 +140,44 @@ pub fn findings(r: &LinuxReport) -> Vec<Finding> {
             "/dev/uinput could not be opened for an unexpected reason.",
         )),
     }
-    let usable = |k| {
-        r.input_devices
-            .iter()
-            .any(|d| d.kind == k && d.access == DeviceAccess::Ok)
-    };
-    for (kind, code, what) in [
-        (
-            InputDeviceKind::Keyboard,
-            "linux.evdev.no_keyboard",
-            "keyboard",
-        ),
-        (
-            InputDeviceKind::Pointer,
-            "linux.evdev.no_pointer",
-            "pointing device",
-        ),
-    ] {
-        if !usable(kind) {
-            f.push(Finding::new(
-                Severity::Blocker,
-                code,
-                format!(
-                    "No readable {what} event device. This machine cannot share its {what} until read access to /dev/input/event* is granted (see docs/BUILDING_LINUX.md)."
-                ),
-            ));
+    // Sharing this machine's keyboard and mouse: on Wayland the
+    // InputCapture portal needs no device access (the user approves it in a
+    // dialog). evdev read access only matters elsewhere, and is a warning:
+    // the machine can still be controlled.
+    if r.display_server != DisplayServer::Wayland {
+        let usable = |k| {
+            r.input_devices
+                .iter()
+                .any(|d| d.kind == k && d.access == DeviceAccess::Ok)
+        };
+        for (kind, code, what) in [
+            (
+                InputDeviceKind::Keyboard,
+                "linux.evdev.no_keyboard",
+                "keyboard",
+            ),
+            (
+                InputDeviceKind::Pointer,
+                "linux.evdev.no_pointer",
+                "pointing device",
+            ),
+        ] {
+            if !usable(kind) {
+                f.push(Finding::new(
+                    Severity::Warning,
+                    code,
+                    format!(
+                        "No readable {what} event device: this machine can be controlled, but sharing its own {what} is not supported in this session yet."
+                    ),
+                ));
+            }
         }
     }
     match r.display_server {
         DisplayServer::Wayland => f.push(Finding::new(
             Severity::Info,
             "linux.wayland",
-            "Wayland session. Capture and injection use evdev/uinput below the compositor; edge detection must track the pointer from evdev data because Wayland does not expose the global cursor position. Validated compositors: none yet.",
+            "Wayland session. Injection uses uinput (validated on KDE Plasma 6.3). Sharing this machine's keyboard and mouse uses the XDG InputCapture portal (experimental: MUKIRAFLOW_CAPTURE=portal).",
         )),
         DisplayServer::X11 => f.push(Finding::new(
             Severity::Info,

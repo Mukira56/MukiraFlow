@@ -87,7 +87,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 | 2 | Identity, pairing, QUIC, agent IPC | done (pairing in the desktop app pending) |
 | 3 | Input capture and injection | Linux injection done (hardware-verified); Windows capture/injection built, untested on hardware; Linux capture pending |
 | 4 | Screen topology and edge switching | |
-| 5 | Clipboard | |
+| 5 | Clipboard | text done (follows the pointer); images and files later |
 | 6 | File transfer | |
 | 7 | Drag and drop | |
 | 8 | Multi-device layouts | |

@@ -120,6 +120,7 @@ impl Prepared {
             self.ep,
             None,
             None,
+            false,
             Timings::default(),
             capture,
             Some(injector),

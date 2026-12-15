@@ -4,6 +4,25 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 5 (clipboard, text)
+- **The clipboard follows the pointer.** When control moves to another
+  computer, that computer receives your clipboard text. When control comes
+  back, whatever was copied there comes back too. Nothing is sent otherwise,
+  and an unchanged item is never re-sent. `[clipboard] enabled = false` keeps
+  the clipboard on this computer.
+- Clipboard items use their own lowest-priority QUIC stream (kind `0x02`),
+  so a large copy never delays input. Limit 8 MiB.
+- Linux: wlr data-control (no window needed; verified on KDE Plasma 6.3
+  Wayland). Windows: the system clipboard API.
+- `remote-test` also sets a test line on the peer's clipboard.
+
+### Changed
+- A device name given to `pair`, `ping` or `remote-test` is looked up on the
+  LAN before DNS. A host name can match a device name with a different
+  port.
+- The startup check no longer reports missing `/dev/input` read access as a
+  blocker on Wayland, where capture uses the InputCapture portal.
+
 ### Added — Milestone 2 (completion)
 - **LAN discovery (mDNS).** The agent announces itself while running or
   waiting to pair. Paired devices are found at their current address even

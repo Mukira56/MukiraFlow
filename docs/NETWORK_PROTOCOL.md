@@ -53,7 +53,7 @@ Transport, pairing and trust: `crates/network` (Milestone 2).
 | control | bidirectional stream 0 | 64 KiB | `ControlMessage` |
 | input | unidirectional stream, controller → receiver, kind byte `0x01` | 64 B | `InputFrame` |
 | motion | datagrams | 64 B | `MotionDatagram` |
-| clipboard | per-transfer streams | M5 | — |
+| clipboard | one unidirectional stream per item, kind byte `0x02`, lowest priority | 8 MiB | format byte (`0` = UTF-8 text), then the content until FIN |
 | files | per-transfer streams | M6 | — |
 
 Every unidirectional stream starts with one *stream kind* byte so that

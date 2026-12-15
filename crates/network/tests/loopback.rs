@@ -107,6 +107,21 @@ async fn paired_peers_handshake_and_exchange_input() {
     assert_eq!(s.recv_motion().await.unwrap(), m);
     assert_eq!(s.bad_datagrams(), 0);
 
+    // Clipboard items arrive whole, on their own stream, input untouched.
+    let text = "naïve café — 🦀\n".repeat(20_000);
+    c.send_clipboard_text(&text).await.unwrap();
+    c.send_clipboard_text("second").await.unwrap();
+    for want in [text.as_str(), "second"] {
+        match s.accept_stream().await.unwrap() {
+            mf_network::IncomingStream::Clipboard(item) => {
+                assert_eq!(item.text().await.unwrap(), want);
+            }
+            other => panic!("expected clipboard, got {other:?}"),
+        }
+    }
+    let too_big = "x".repeat(mf_network::transport::MAX_CLIPBOARD + 1);
+    assert!(c.send_clipboard_text(&too_big).await.is_err());
+
     c.close().await;
     assert!(matches!(
         s.control.recv().await.unwrap(),

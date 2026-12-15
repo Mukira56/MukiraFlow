@@ -23,6 +23,6 @@ pub use identity::{Fingerprint, Identity};
 pub use pairing::{PairOutcome, PairingCandidate};
 pub use registry::{Registry, Trust};
 pub use transport::{
-    ControlReceiver, ControlSender, Endpoint, InputReceiver, InputSender, Link, Mode, NetError,
-    PeerInfo, Session,
+    ClipboardReceiver, ControlReceiver, ControlSender, Endpoint, IncomingStream, InputReceiver,
+    InputSender, Link, Mode, NetError, PeerInfo, Session,
 };

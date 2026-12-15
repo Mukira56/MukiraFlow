@@ -26,7 +26,9 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mf_network::{Discovery, Endpoint, Fingerprint, Mode, Registry, Session, Trust};
+use mf_network::{
+    Discovery, Endpoint, Fingerprint, IncomingStream, Mode, Registry, Session, Trust,
+};
 use mf_protocol::{ControlMessage, InputFrame, Side};
 use tokio::sync::{mpsc, watch};
 
@@ -242,27 +244,29 @@ async fn attach(
             }
         }
     });
+    // Incoming unidirectional streams: the input stream, clipboard items.
     let (e, l) = (engine.clone(), link.clone());
     tasks.spawn(async move {
-        let Ok(mut rx) = l.accept_input().await else {
-            return;
-        };
-        loop {
-            match rx.recv().await {
-                Ok(Some(frame)) => {
-                    if e.send(EngineIn::Input { id, frame }).await.is_err() {
-                        break;
-                    }
+        let mut readers = tokio::task::JoinSet::new();
+        while let Ok(stream) = l.accept_stream().await {
+            match stream {
+                IncomingStream::Input(rx) => {
+                    readers.spawn(read_input(rx, id, e.clone(), l.clone()));
                 }
-                Ok(None) => break,
-                Err(err) => {
-                    // Malformed input is a protocol violation: end the session.
-                    tracing::warn!("input stream error: {err}");
-                    l.close_with(mf_network::transport::close::PROTOCOL, b"bad input");
-                    break;
+                IncomingStream::Clipboard(item) => {
+                    let e = e.clone();
+                    readers.spawn(async move {
+                        match item.text().await {
+                            Ok(text) => {
+                                let _ = e.send(EngineIn::ClipboardIn { id, text }).await;
+                            }
+                            Err(err) => tracing::warn!("clipboard item dropped: {err}"),
+                        }
+                    });
                 }
             }
         }
+        readers.abort_all();
     });
     let (e, l) = (engine.clone(), link.clone());
     tasks.spawn(async move {
@@ -297,6 +301,30 @@ async fn attach(
         }
         if let Some(v) = b.links.get_mut(&fp) {
             v.retain(|l| l.stable_id() != conn_id);
+        }
+    }
+}
+
+async fn read_input(
+    mut rx: mf_network::InputReceiver,
+    id: PeerId,
+    e: mpsc::Sender<EngineIn>,
+    l: mf_network::Link,
+) {
+    loop {
+        match rx.recv().await {
+            Ok(Some(frame)) => {
+                if e.send(EngineIn::Input { id, frame }).await.is_err() {
+                    break;
+                }
+            }
+            Ok(None) => break,
+            Err(err) => {
+                // Malformed input is a protocol violation: end the session.
+                tracing::warn!("input stream error: {err}");
+                l.close_with(mf_network::transport::close::PROTOCOL, b"bad input");
+                break;
+            }
         }
     }
 }

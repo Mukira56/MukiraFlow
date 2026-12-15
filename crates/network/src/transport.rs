@@ -14,8 +14,8 @@
 //! Channels (see `docs/NETWORK_PROTOCOL.md`): one bidirectional control
 //! stream opened by the initiator, one unidirectional input stream per
 //! controller, and QUIC datagrams for motion. Every unidirectional stream
-//! starts with a one-byte [`StreamKind`] tag so later milestones can add
-//! clipboard and file streams.
+//! starts with a one-byte [`StreamKind`] tag: input, clipboard (file
+//! streams later).
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -60,6 +60,55 @@ pub mod close {
 #[repr(u8)]
 pub enum StreamKind {
     Input = 1,
+    /// One clipboard item: a format byte, then the content until FIN.
+    Clipboard = 2,
+}
+
+/// Clipboard formats on a [`StreamKind::Clipboard`] stream.
+pub mod clipboard_format {
+    /// UTF-8 text.
+    pub const TEXT: u8 = 0;
+}
+
+/// Largest clipboard item accepted (8 MiB, as `mf_platform::clipboard`).
+pub const MAX_CLIPBOARD: usize = 8 << 20;
+
+/// A unidirectional stream the peer opened.
+#[derive(Debug)]
+pub enum IncomingStream {
+    Input(InputReceiver),
+    Clipboard(ClipboardReceiver),
+}
+
+/// An incoming clipboard item; read it with [`ClipboardReceiver::text`].
+#[derive(Debug)]
+pub struct ClipboardReceiver {
+    recv: quinn::RecvStream,
+}
+
+impl ClipboardReceiver {
+    /// The whole item as text. Oversized, non-text or invalid UTF-8 items
+    /// are protocol errors (the stream is dropped, the session survives).
+    pub async fn text(mut self) -> Result<String, NetError> {
+        let mut fmt = [0u8; 1];
+        self.recv
+            .read_exact(&mut fmt)
+            .await
+            .map_err(|_| NetError::Protocol("clipboard stream ended early".into()))?;
+        if fmt[0] != clipboard_format::TEXT {
+            return Err(NetError::Protocol(format!(
+                "unknown clipboard format {}",
+                fmt[0]
+            )));
+        }
+        let bytes = self
+            .recv
+            .read_to_end(MAX_CLIPBOARD)
+            .await
+            .map_err(|e| NetError::Protocol(format!("clipboard: {e}")))?;
+        String::from_utf8(bytes)
+            .map_err(|_| NetError::Protocol("clipboard text is not UTF-8".into()))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -569,6 +618,14 @@ impl Session {
         self.link.accept_input().await
     }
 
+    pub async fn accept_stream(&self) -> Result<IncomingStream, NetError> {
+        self.link.accept_stream().await
+    }
+
+    pub async fn send_clipboard_text(&self, text: &str) -> Result<(), NetError> {
+        self.link.send_clipboard_text(text).await
+    }
+
     pub fn send_motion(&self, m: &MotionDatagram) -> Result<(), NetError> {
         self.link.send_motion(m)
     }
@@ -659,6 +716,43 @@ impl Link {
             send,
             out: Vec::with_capacity(64),
         })
+    }
+
+    /// Send one clipboard text item on its own low-priority stream, so a
+    /// large copy never delays input.
+    pub async fn send_clipboard_text(&self, text: &str) -> Result<(), NetError> {
+        if text.len() > MAX_CLIPBOARD {
+            return Err(NetError::Protocol("clipboard text too large".into()));
+        }
+        let mut send = self.conn.open_uni().await?;
+        let _ = send.set_priority(i32::MIN);
+        send.write_all(&[StreamKind::Clipboard as u8, clipboard_format::TEXT])
+            .await?;
+        send.write_all(text.as_bytes()).await?;
+        send.finish()
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Wait for the next unidirectional stream from the peer.
+    pub async fn accept_stream(&self) -> Result<IncomingStream, NetError> {
+        let mut recv = self.conn.accept_uni().await?;
+        let mut kind = [0u8; 1];
+        recv.read_exact(&mut kind).await.map_err(|e| match e {
+            quinn::ReadExactError::ReadError(r) => NetError::Read(r),
+            quinn::ReadExactError::FinishedEarly(_) => {
+                NetError::Protocol("stream ended before kind byte".into())
+            }
+        })?;
+        match kind[0] {
+            k if k == StreamKind::Input as u8 => Ok(IncomingStream::Input(InputReceiver {
+                reader: FrameReader::new(recv, FrameLimit::INPUT),
+            })),
+            k if k == StreamKind::Clipboard as u8 => {
+                Ok(IncomingStream::Clipboard(ClipboardReceiver { recv }))
+            }
+            k => Err(NetError::Protocol(format!("unknown stream kind {k}"))),
+        }
     }
 
     /// Receiver side: wait for the peer's input stream.

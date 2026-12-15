@@ -74,6 +74,11 @@ pub enum EngineIn {
     Status(tokio::sync::oneshot::Sender<EngineStatus>),
     /// Release everything and take local control back (UI button).
     Emergency,
+    /// A clipboard item from a peer.
+    ClipboardIn {
+        id: PeerId,
+        text: String,
+    },
 }
 
 /// What the engine is doing right now, for the UI and `status`.
@@ -117,6 +122,8 @@ const EDGE_COOLDOWN: Duration = Duration::from_millis(750);
 
 pub struct Engine {
     me: Fingerprint,
+    /// Clipboard sharing at handoff (`[clipboard] enabled`).
+    clip: Option<crate::clipboard::ClipSync>,
     rtt_hist: LatencyHistogram,
     timings: Timings,
     ownership: Ownership<PeerId>,
@@ -141,9 +148,11 @@ impl Engine {
         timings: Timings,
         capture: CaptureCtl,
         injector: Option<Box<dyn Injector>>,
+        clip: Option<crate::clipboard::ClipSync>,
     ) -> Self {
         Self {
             me,
+            clip,
             rtt_hist: LatencyHistogram::new(),
             timings,
             ownership: Ownership::new(timings),
@@ -244,6 +253,17 @@ impl Engine {
                 let _ = reply.send(self.status());
             }
             EngineIn::Emergency => self.emergency("requested from the app"),
+            EngineIn::ClipboardIn { id, text } => {
+                if let (Some(c), Some(p)) = (&self.clip, self.peers.get(&id)) {
+                    c.received(text, p.name.clone());
+                }
+            }
+        }
+    }
+
+    fn push_clipboard(&self, id: PeerId) {
+        if let (Some(c), Some(p)) = (&self.clip, self.peers.get(&id)) {
+            c.push(p.link.link.clone(), p.name.clone());
         }
     }
 
@@ -608,6 +628,11 @@ impl Engine {
             ControlMessage::GrantAccepted { epoch } => {
                 let acts = self.ownership.on_grant_accepted(id, epoch);
                 self.perform(acts);
+                // Control moved there: what was copied here should paste there.
+                if matches!(self.ownership.state(), State::RemoteControl { target, .. } if target == id)
+                {
+                    self.push_clipboard(id);
+                }
             }
             ControlMessage::GrantRejected { epoch, reason } => {
                 tracing::info!(?reason, "peer refused control");
@@ -622,6 +647,8 @@ impl Engine {
                 if let Some(r) = self.controlled.on_revoke(id, epoch) {
                     self.inject_all(r);
                     tracing::debug!(epoch = epoch.0, "control returned to peer");
+                    // What was copied here while controlled goes back with it.
+                    self.push_clipboard(id);
                 }
                 self.update_sides();
             }

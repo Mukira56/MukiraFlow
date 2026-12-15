@@ -61,13 +61,17 @@ pub fn device_name(configured: &str) -> String {
 /// Resolve a target typed by the user: an IP or host name (port optional),
 /// or else the name or fingerprint prefix of a device announced on the LAN.
 async fn resolve(target: &str) -> Result<SocketAddr, String> {
-    match resolve_host(target).await {
-        Ok(a) => Ok(a),
-        Err(e) => match find_on_lan(target).await {
-            Some(a) => Ok(a),
-            None => Err(e),
-        },
+    // An IP or an explicit port means a network address. A bare word is
+    // more likely a MukiraFlow device name, which can differ from (or
+    // collide with) a host name, so the LAN is asked first.
+    let explicit = target.parse::<std::net::IpAddr>().is_ok()
+        || target
+            .rsplit_once(':')
+            .is_some_and(|(_, p)| p.parse::<u16>().is_ok());
+    if !explicit && let Some(a) = find_on_lan(target).await {
+        return Ok(a);
     }
+    resolve_host(target).await
 }
 
 /// Look for `target` (device name, case-insensitive, or fingerprint prefix)
@@ -597,9 +601,9 @@ async fn ping_async(ctx: &Ctx, target: &str, count: u32) -> Result<(), String> {
 }
 
 /// `remote-test <host[:port]>`: drive a paired device's pointer without
-/// local capture. Takes control with a proper Grant, traces a square inside
-/// the peer's screen with motion datagrams, then revokes. Never clicks or
-/// types. Prints where the peer reported its screen and the grant latency.
+/// local capture. Takes control with a proper Grant, puts a test line on
+/// the peer's clipboard, traces a square inside the peer's screen with
+/// motion datagrams, then revokes. Never clicks or types. Prints where the peer reported its screen and the grant latency.
 pub fn remote_test(ctx: &Ctx, target: &str) -> ExitCode {
     let result = runtime().and_then(|rt| rt.block_on(remote_test_async(ctx, target)));
     match result {
@@ -683,6 +687,12 @@ async fn remote_test_async(ctx: &Ctx, target: &str) -> Result<(), String> {
         "grant accepted in {:.1} ms",
         t0.elapsed().as_secs_f64() * 1e3
     );
+    // Clipboard check: the peer should be able to paste this line now.
+    let clip = format!("MukiraFlow remote-test from {}", ctx.device_name);
+    match s.send_clipboard_text(&clip).await {
+        Ok(()) => println!("sent clipboard text: {clip:?}"),
+        Err(e) => println!("clipboard not sent: {e}"),
+    }
     let corners = [
         Point::new(cx - r, cy - r),
         Point::new(cx + r, cy - r),
@@ -732,6 +742,7 @@ pub async fn run_agent(
     ctx: Ctx,
     port: u16,
     discovery: bool,
+    clipboard: bool,
     timings: mf_input_core::Timings,
     shutdown: impl Future<Output = ()>,
 ) -> Result<(), String> {
@@ -759,6 +770,7 @@ pub async fn run_agent(
         ep,
         disc.clone(),
         ipc,
+        clipboard,
         timings,
         capture,
         injector,
@@ -780,6 +792,7 @@ pub async fn serve(
     ep: Endpoint,
     disc: Option<std::sync::Arc<mf_network::Discovery>>,
     ipc: Option<String>,
+    clipboard: bool,
     timings: mf_input_core::Timings,
     capture: crate::capture::CaptureCtl,
     injector: Option<Box<dyn mf_platform::input::Injector>>,
@@ -793,7 +806,13 @@ pub async fn serve(
         tracing::info!(%addr, fingerprint = %ctx.identity.fingerprint(), "listening for paired devices");
     }
     let (engine_tx, engine_rx) = mpsc::channel(1024);
-    let engine = crate::engine::Engine::new(ctx.identity.fingerprint(), timings, capture, injector);
+    let clip = if clipboard {
+        crate::clipboard::ClipSync::open()
+    } else {
+        None
+    };
+    let engine =
+        crate::engine::Engine::new(ctx.identity.fingerprint(), timings, capture, injector, clip);
     let (stop_engine, engine_stop_rx) = oneshot::channel();
     let engine_task = tokio::spawn(engine.run(engine_rx, engine_stop_rx));
     // Captured local input goes to the engine.

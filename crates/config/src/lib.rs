@@ -52,7 +52,22 @@ pub struct Config {
     pub device: DeviceConfig,
     pub input: InputConfig,
     pub network: NetworkConfig,
+    pub clipboard: ClipboardConfig,
     pub logging: LoggingConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ClipboardConfig {
+    /// Share clipboard text with the computer the pointer moves to (and
+    /// back). Off: the clipboard never leaves this computer.
+    pub enabled: bool,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

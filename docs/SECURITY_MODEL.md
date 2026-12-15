@@ -32,6 +32,7 @@ attacker can install a keylogger directly.
 | Revoked device reconnecting | Device registry with revocation; revoked keys rejected (registry re-read per connection) | implemented |
 | Local IPC hijack | Unix socket in a 0700 directory under `$XDG_RUNTIME_DIR` (ownership and mode checked at start; refuses to replace a live agent's socket). Windows: named pipe, remote clients rejected, default DACL (only owner, SYSTEM and administrators may write; a request needs write). Requests are a closed set (status, devices, layout, revoke, emergency) and limited to 4 KiB | implemented |
 | LAN announcement abuse | mDNS reveals device name and key fingerprint to the LAN, nothing more; a forged announcement can only misdirect a dial, which fails the pinned-key handshake. Can be turned off (`[network] discovery = false`) | implemented |
+| Clipboard leaking to other machines | Sent only to the paired machine the pointer moves to (and back to the controller when it returns), never broadcast or polled; encrypted like everything else; `[clipboard] enabled = false` keeps it local. Items over 8 MiB, non-text or invalid UTF-8 are dropped | implemented |
 | Revoked device still connected | A revoked device's live sessions are closed within 2 s (next registry scan) | implemented |
 | Path traversal in transfers | Receiver chooses the path; names sanitized; `..`, absolute paths and reserved names rejected | designed (M6) |
 | Privilege escalation (Linux) | Agent runs as the user; device access via a udev rule and group; no setuid, no root daemon | policy, documented |
