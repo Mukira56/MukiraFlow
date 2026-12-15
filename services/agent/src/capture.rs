@@ -87,6 +87,7 @@ impl CaptureCtl {
 }
 
 /// Fallback desktop size when the platform cannot tell us.
+#[cfg(not(windows))]
 const FALLBACK_DESKTOP: Rect = Rect::new(0, 0, 1920, 1080);
 
 /// Start capture and create the injector for this platform.
