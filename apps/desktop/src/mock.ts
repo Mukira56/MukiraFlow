@@ -101,6 +101,18 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
     case "set_layout":
       winSide = (args?.side as Device["side"]) ?? null;
       return null as T;
+    case "send_file": {
+      const path = String(args?.path ?? "");
+      const name = path.split("/").pop() ?? path;
+      await new Promise((r) => setTimeout(r, 900));
+      if (path.includes("disk-image")) {
+        throw {
+          kind: "refused",
+          message: `${name} not sent: the other computer refused the file: larger than its limit of 4096 MiB`,
+        };
+      }
+      return { to: "win-laptop", name, bytes: 3_250_000, secs: 0.41 } as T;
+    }
     case "revoke_device":
     case "take_back_control":
       return null as T;
@@ -122,4 +134,13 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
     default:
       throw { kind: "failed", message: `mock: unknown command ${cmd}` };
   }
+}
+
+export async function mockPickFiles(): Promise<string[]> {
+  await new Promise((r) => setTimeout(r, 60));
+  return [
+    "/home/mukira/Documents/quarterly report.pdf",
+    "/home/mukira/Pictures/IMG_2041.jpg",
+    "/home/mukira/Downloads/parrot-disk-image.iso",
+  ];
 }

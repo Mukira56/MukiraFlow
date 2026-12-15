@@ -4,6 +4,14 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — sending files from the desktop app
+- Drag files from the file manager onto a connected computer in the Desk
+  view (or anywhere in the window when only one is connected), or use
+  **Send files…** next to it. The Files list shows each file as waiting,
+  sending, sent (size and time), or not sent with the other computer's reason.
+- The app uses the system file picker (tauri-plugin-dialog, `dialog:allow-open`
+  only).
+
 ### Added — desktop app
 - **New desktop app screens** following `apps/desktop/DESIGN.md`:
   * **Desk**: a to-scale plan of this screen and its neighbours, where the

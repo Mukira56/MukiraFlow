@@ -5,6 +5,8 @@ interface Props {
   status: AgentStatus;
   devices: Device[];
   onPlace: (fingerprint: string, side: Side | null) => Promise<void>;
+  onSend: (fingerprint: string) => void;
+  dropTarget: string | null;
 }
 
 const SIDES: Side[] = ["left", "right", "above", "below"];
@@ -77,7 +79,7 @@ function modeSentence(status: AgentStatus, connected: number): { text: string; a
   }
 }
 
-export function Desk({ status, devices, onPlace }: Props) {
+export function Desk({ status, devices, onPlace, onSend, dropTarget }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const e = status.engine;
   const me: Rect = e?.desktop ?? { x: 0, y: 0, w: 1920, h: 1080 };
@@ -162,7 +164,11 @@ export function Desk({ status, devices, onPlace }: Props) {
                   .join(" · ") || "connected"
               : "offline";
             return (
-              <g key={d.fingerprint} className={p ? "screen peer live" : "screen peer"}>
+              <g
+                key={d.fingerprint}
+                className={["screen peer", p ? "live" : "", dropTarget === d.fingerprint ? "drop-target" : ""].join(" ")}
+                data-drop={p ? d.fingerprint : undefined}
+              >
                 <rect x={box.x} y={box.y} width={box.w} height={box.h} strokeWidth={unit} />
                 <text x={box.x + unit * 12} y={box.y + unit * 24} fontSize={unit * 15} className="screen-name">
                   {d.name}
@@ -221,13 +227,22 @@ export function Desk({ status, devices, onPlace }: Props) {
       ) : (
         <ul className="placements">
           {paired.map((d) => (
-            <li key={d.fingerprint} className="placement">
+            <li
+              key={d.fingerprint}
+              className={dropTarget === d.fingerprint ? "placement drop-target" : "placement"}
+              data-drop={online.has(d.fingerprint) ? d.fingerprint : undefined}
+            >
               <div className="placement-who">
                 <span className="name">{d.name}</span>
                 <span className="state">
                   <span className={online.has(d.fingerprint) ? "dot live" : "dot"} aria-hidden="true" />
                   {online.has(d.fingerprint) ? "connected" : "offline"}
                 </span>
+                {online.has(d.fingerprint) ? (
+                  <button className="text-btn send-btn" onClick={() => onSend(d.fingerprint)}>
+                    Send files…
+                  </button>
+                ) : null}
               </div>
               <div className="segmented" role="radiogroup" aria-label={`Where is ${d.name}?`}>
                 {[...SIDES, null].map((s) => {

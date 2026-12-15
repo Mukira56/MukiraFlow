@@ -5,6 +5,8 @@ import {
   getAppInfo,
   getDevices,
   getEnvironmentReport,
+  onFileDrag,
+  pickFiles,
   revokeDevice,
   setLayout,
   takeBackControl,
@@ -12,6 +14,8 @@ import {
 import { Desk } from "./screens/Desk";
 import { Devices } from "./screens/Devices";
 import { Diagnostics } from "./screens/Diagnostics";
+import { Transfers } from "./screens/Transfers";
+import { useTransfers } from "./transfers";
 import type { AgentError, AgentStatus, AppInfo, Device, EnvironmentReport, Side } from "./types";
 
 type Screen = "desk" | "devices" | "diagnostics";
@@ -40,6 +44,8 @@ export function App() {
   const [agentError, setAgentError] = useState<AgentError | null>(null);
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
+  const transfers = useTransfers();
+  const [drag, setDrag] = useState<{ target: string | null } | null>(null);
 
   const say = useCallback((text: string, bad = false) => {
     window.clearTimeout(noticeTimer.current);
@@ -109,6 +115,82 @@ export function App() {
     }
   };
 
+  const live = new Set((status?.engine?.peers ?? []).map((p) => p.fingerprint));
+  const reachable = devices.filter((d) => d.trust === "paired" && live.has(d.fingerprint));
+  const reachableRef = useRef(reachable);
+  reachableRef.current = reachable;
+
+  const sendTo = useCallback(
+    (fp: string, paths: string[]) => {
+      const d = reachableRef.current.find((x) => x.fingerprint === fp);
+      if (!d) {
+        say("That computer is no longer connected.", true);
+        return;
+      }
+      if (paths.length > 0) transfers.send(d, paths);
+    },
+    [say, transfers],
+  );
+
+  const chooseAndSend = async (fp: string) => {
+    try {
+      sendTo(fp, await pickFiles());
+    } catch (e) {
+      say(String(e), true);
+    }
+  };
+
+  useEffect(() => {
+    const targetAt = (x: number, y: number): string | null => {
+      const hit = document.elementFromPoint(x, y)?.closest("[data-drop]");
+      if (hit) return hit.getAttribute("data-drop");
+      const r = reachableRef.current;
+      return r.length === 1 && r[0] ? r[0].fingerprint : null;
+    };
+    let unlisten: (() => void) | undefined;
+    let gone = false;
+    void onFileDrag((d) => {
+      if (d.type === "leave") {
+        setDrag(null);
+      } else if (d.type === "drop") {
+        setDrag(null);
+        const fp = targetAt(d.x, d.y);
+        if (fp) {
+          setScreen("desk");
+          sendTo(fp, d.paths);
+        } else {
+          say(
+            reachableRef.current.length === 0
+              ? "No computer is connected, so there is nowhere to send these files."
+              : "Drop the files on one of the connected computers in the plan.",
+            true,
+          );
+        }
+      } else {
+        setDrag({ target: targetAt(d.x, d.y) });
+      }
+    }).then((u) => {
+      if (gone) u();
+      else unlisten = u;
+    });
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
+  }, [say, sendTo]);
+
+  const demoSent = useRef(false);
+  useEffect(() => {
+    if (!import.meta.env.DEV || demoSent.current || reachable.length === 0) return;
+    if (new URLSearchParams(window.location.search).get("send") !== "demo") return;
+    const first = reachable[0];
+    if (!first) return;
+    demoSent.current = true;
+    void pickFiles().then((p) => sendTo(first.fingerprint, p));
+  }, [reachable, sendTo]);
+
+  const dragName = drag?.target ? reachable.find((d) => d.fingerprint === drag.target)?.name : null;
+
   const mode = status?.engine?.mode;
   const away = mode === "controlling" || mode === "switching" || mode === "controlled" || mode === "recovering";
   const agentWord = agentError ? (agentError.kind === "not_running" ? "not running" : "unreachable") : status ? "running" : "connecting";
@@ -145,7 +227,16 @@ export function App() {
         </footer>
       </nav>
 
-      <main className="content">
+      <main className={drag ? "content dragging" : "content"}>
+        {drag ? (
+          <div className={dragName ? "drop-banner ready" : "drop-banner"} role="status">
+            {dragName
+              ? `Drop to send to ${dragName}`
+              : reachable.length === 0
+                ? "No computer is connected"
+                : "Hold the files over a connected computer in the plan"}
+          </div>
+        ) : null}
         {away ? (
           <div className="takeback">
             <button className="takeback-btn" onClick={() => void takeBack()}>
@@ -175,7 +266,16 @@ export function App() {
         ) : !status ? (
           <Loading />
         ) : screen === "desk" ? (
-          <Desk status={status} devices={devices} onPlace={place} />
+          <>
+            <Desk
+              status={status}
+              devices={devices}
+              onPlace={place}
+              onSend={(fp) => void chooseAndSend(fp)}
+              dropTarget={drag?.target ?? null}
+            />
+            <Transfers items={transfers.items} onClear={transfers.clearFinished} />
+          </>
         ) : (
           <Devices
             myName={status.device}

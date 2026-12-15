@@ -63,8 +63,13 @@ numbers are illustrative). The orange edge is where the pointer crossed.*
 
 ## What does not exist yet
 
-Linux capture (experimental, opt-in with `MUKIRAFLOW_CAPTURE=portal`, not yet verified),
-device management in the desktop app, clipboard, file transfer and installers. See the roadmap below.
+* Verified sharing *from* a Linux computer: capture there is experimental
+  (`MUKIRAFLOW_CAPTURE=portal`) and has not been run yet.
+* Pairing from the desktop app (pair in a terminal for now).
+* Image and file clipboard (text only), and dragging files across the screen edge.
+* Signed installers and automatic updates. Releases are unsigned binaries.
+
+See the roadmap below.
 
 ## Quick start
 
@@ -93,9 +98,9 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 | 1 | Foundation | done |
 | 2 | Identity, pairing, QUIC, agent IPC | done (pairing in the desktop app pending) |
 | 3 | Input capture and injection | Linux injection done (hardware-verified); Windows capture/injection built, untested on hardware; Linux capture pending |
-| 4 | Screen topology and edge switching | |
+| 4 | Screen topology and edge switching | done: place neighbours left/right/above/below (CLI or the Desk view); the pointer crosses at that edge |
 | 5 | Clipboard | text done (follows the pointer); images and files later |
 | 6 | File transfer | `send <device> <file>` done; drag-and-drop is M7 |
-| 7 | Drag and drop | |
+| 7 | Drag and drop | files dropped on a computer in the desktop app are sent to it; dragging across the screen edge itself is not done yet |
 | 8 | Multi-device layouts | |
 | 9 | Hardening, installers, updates | |
