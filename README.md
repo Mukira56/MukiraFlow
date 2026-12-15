@@ -13,6 +13,11 @@ Wayland), with an architecture built for more.
 
 ## What works today
 
+![The Desk view while controlling another computer: two screen outlines with the crossing edge drawn in orange](docs/screenshots/desk-controlling.png)
+
+*The desktop app's Desk view (rendered from the development mock, so names and
+numbers are illustrative). The orange edge is where the pointer crossed.*
+
 * **Environment probe.** `mukiraflow-agent probe` reports:
   * on Linux: the display server, uinput and evdev permissions, and
     clipboard tooling;

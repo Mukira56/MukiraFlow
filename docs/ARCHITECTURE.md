@@ -42,7 +42,8 @@ not yet built · **[open]** needs hardware evidence before deciding.
 | `crates/network` | `mf-network` | implemented | Device identity, pinned-key QUIC, pairing (SAS), device registry |
 | `platform` | `mf-platform` | implemented (probe only) | OS integration. M1: read-only environment probe |
 | `services/agent` | `mukiraflow-agent` | implemented (lifecycle, networking CLI) | Background agent binary |
-| `apps/desktop/src-tauri` | `mukiraflow-desktop` | implemented (shell) | Desktop UI backend |
+| `apps/desktop/src-tauri` | `mukiraflow-desktop` | implemented | Desktop app: Desk plan, device list, layout, revoke, take back control (talks to the agent over `mf-ipc`); design in `apps/desktop/DESIGN.md` |
+| `crates/ipc` | `mf-ipc` | implemented | Local control interface shared by agent, CLI and app (no network/crypto dependencies) |
 
 Planned crates are added when their milestone starts, not before: `screen` (topology and mapping, M4), `clipboard` (M5),
 `transfer` (M6). Empty crates would be placeholders, which the project rules
