@@ -3,13 +3,13 @@
 // Never part of the Tauri build: api.ts only loads it when the Tauri
 // bridge is absent and Vite is in dev mode.
 
-import type { AgentStatus, Device } from "./types";
+import type { AgentStatus, Device, PairingState } from "./types";
 
 const ME = "e2925247ee73b95c" + "0d4f".repeat(12);
 const WIN = "8198cf1fe4d40be4ee168d29ee1897b1979efd50c6d9c73de61c1153eed8760e";
 const DESK = "31aa90c2b7d84f0f9e1c5a2b77e0c3d1f00ab12cd34ef5678901234567890abc";
 
-type Scenario = "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down";
+type Scenario = "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down" | "pairing" | "listening";
 
 function scenario(): Scenario {
   const s = new URLSearchParams(window.location.search).get("scenario");
@@ -17,6 +17,30 @@ function scenario(): Scenario {
 }
 
 let winSide: Device["side"] = "right";
+let listening = scenario() === "listening";
+let decided = false;
+
+function pairing(): PairingState {
+  const pending =
+    scenario() === "pairing"
+      ? {
+          name: "kitchen-pc",
+          fingerprint: "77".repeat(32),
+          short: "7777-7777-7777-7777",
+          code: "556 848",
+          initiator: false,
+          decided,
+        }
+      : null;
+  return {
+    listening: listening && !pending,
+    listen_secs_left: listening ? 272 : null,
+    busy: null,
+    pending,
+    last: null,
+    seq: 0,
+  };
+}
 
 function devices(): Device[] {
   const s = scenario();
@@ -64,6 +88,7 @@ function status(): AgentStatus {
     device: "parrot",
     fingerprint: ME,
     discovery: true,
+    pairing: pairing(),
     engine: {
       capture: "unavailable",
       injection: true,
@@ -98,6 +123,14 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
       return status() as T;
     case "agent_devices":
       return devices() as T;
+    case "pair_listen":
+      listening = Boolean(args?.open);
+      return pairing() as T;
+    case "pair_decide":
+      decided = true;
+      return pairing() as T;
+    case "pair_with":
+      return pairing() as T;
     case "set_layout":
       winSide = (args?.side as Device["side"]) ?? null;
       return null as T;

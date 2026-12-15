@@ -7,6 +7,7 @@ interface Props {
   onPlace: (fingerprint: string, side: Side | null) => Promise<void>;
   onSend: (fingerprint: string) => void;
   dropTarget: string | null;
+  onGoPair: () => void;
 }
 
 const SIDES: Side[] = ["left", "right", "above", "below"];
@@ -79,7 +80,7 @@ function modeSentence(status: AgentStatus, connected: number): { text: string; a
   }
 }
 
-export function Desk({ status, devices, onPlace, onSend, dropTarget }: Props) {
+export function Desk({ status, devices, onPlace, onSend, dropTarget, onGoPair }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const e = status.engine;
   const me: Rect = e?.desktop ?? { x: 0, y: 0, w: 1920, h: 1080 };
@@ -217,12 +218,10 @@ export function Desk({ status, devices, onPlace, onSend, dropTarget }: Props) {
       <h2>Placement</h2>
       {paired.length === 0 ? (
         <div className="empty">
-          <p>No computer is paired yet. On the other computer run</p>
-          <code className="cmd">mukiraflow-agent pair --listen</code>
-          <p>
-            then here run <code className="inline">mukiraflow-agent pair &lt;its name&gt;</code> and
-            compare the codes.
-          </p>
+          <p>No computer is paired yet.</p>
+          <button className="btn" onClick={onGoPair}>
+            Pair a computer…
+          </button>
         </div>
       ) : (
         <ul className="placements">

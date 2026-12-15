@@ -71,6 +71,12 @@ numbers are illustrative). The orange edge is where the pointer crossed.*
 
 See the roadmap below.
 
+## Install
+
+Download the agent from [Releases](https://github.com/Mukira56/MukiraFlow/releases) and follow
+[docs/INSTALL.md](docs/INSTALL.md). It covers requirements, Windows, Linux, pairing, and steps for
+Claude Code.
+
 ## Quick start
 
 ```sh

@@ -34,8 +34,8 @@ export function Transfers({ items, onClear }: Props) {
       </div>
       {items.length === 0 ? (
         <p className="hint">
-          Drag files from your file manager onto a connected computer in the plan, or use Send
-          files…. They arrive in that computer’s Downloads/MukiraFlow folder.
+          Drag files from your file manager onto a connected computer in the plan, or use the Send
+          files button. They arrive in that computer’s Downloads/MukiraFlow folder.
         </p>
       ) : (
         <ul className="transfer-list" aria-live="polite">
