@@ -20,6 +20,7 @@ serde_json.workspace = true
 mf-ipc.workspace = true
 mf-platform.workspace = true
 mf-protocol.workspace = true
+tauri-plugin-dialog = "2"
 
 [lints]
 workspace = true

@@ -767,3 +767,116 @@ kbd {
     align-self: start;
   }
 }
+
+.send-btn {
+  font-size: 13px;
+}
+
+.section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.transfer-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.transfer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 150px) 170px;
+  gap: 2px 16px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.transfer-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-to {
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer-state {
+  color: var(--ink-3);
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.transfer.sending .transfer-state {
+  color: var(--signal);
+}
+
+.transfer.sent .transfer-state {
+  color: var(--live);
+}
+
+.transfer.failed .transfer-state,
+.transfer-reason {
+  color: var(--fault);
+}
+
+.transfer-reason {
+  grid-column: 1 / -1;
+  font-size: 13px;
+}
+
+.content.dragging {
+  outline: 2px dashed var(--ink-3);
+  outline-offset: -10px;
+}
+
+.drop-banner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: -8px 0 16px;
+  padding: 10px 14px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  color: var(--ink-2);
+}
+
+.drop-banner.ready {
+  border-color: var(--signal);
+  color: var(--signal);
+  font-weight: 600;
+}
+
+.screen.peer.drop-target rect {
+  stroke: var(--signal);
+  fill: color-mix(in srgb, var(--signal) 8%, var(--sheet));
+}
+
+.placement.drop-target {
+  box-shadow: inset 2px 0 0 var(--signal);
+  padding-left: 10px;
+}
+
+@media (max-width: 720px) {
+  .transfer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .transfer-to {
+    grid-column: 1;
+    grid-row: 2;
+  }
+
+  .transfer-state {
+    grid-column: 2;
+    grid-row: 1;
+  }
+}

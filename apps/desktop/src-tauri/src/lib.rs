@@ -86,12 +86,18 @@ async fn revoke_device(fingerprint: String) -> Result<serde_json::Value, AgentEr
 }
 
 #[tauri::command]
+async fn send_file(device: String, path: String) -> Result<serde_json::Value, AgentError> {
+    agent(Request::SendFile { device, path }).await
+}
+
+#[tauri::command]
 async fn take_back_control() -> Result<serde_json::Value, AgentError> {
     agent(Request::Emergency).await
 }
 
 pub fn run() {
     let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             app_info,
             environment_report,
@@ -99,6 +105,7 @@ pub fn run() {
             agent_devices,
             set_layout,
             revoke_device,
+            send_file,
             take_back_control
         ])
         .run(tauri::generate_context!());
