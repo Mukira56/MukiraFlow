@@ -4,6 +4,29 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — Milestone 2 (networking, part 1)
+- `mf-network`: long-term Ed25519 device identity (DPAPI on Windows, a 0600
+  file on Linux; a loose-permission key file is refused), pinned-key mutual
+  TLS 1.3 over QUIC (quinn + rustls/aws-lc-rs, post-quantum hybrid key
+  exchange preferred, 0-RTT disabled), trust enforcement right after the
+  handshake, the Hello/version handshake, control stream, prioritised input
+  stream with a stream-kind byte, motion datagrams (malformed ones counted
+  and dropped), SAS pairing over the TLS exporter, and a device registry
+  with revocation.
+- Protocol: `ControlMessage::PairingConfirmed` (9) and `PairingRejected`
+  (10), appended, with golden-byte tests.
+- Agent: `identity`, `pair --listen [port]`, `pair <host[:port]>`,
+  `devices`, `revoke <prefix>`, `ping <host[:port]> [count]`; `run` now
+  accepts paired devices on `[network] port` (default 47800) and answers
+  heartbeats.
+- Loopback QUIC integration tests: pairing, refusal of unpaired, one-sided
+  and revoked peers, mode separation, input ordering, datagrams.
+
+### Fixed (Milestone 2)
+- The first connection of each process took 155–266 ms because aws-lc
+  seeded its RNG inside the TLS handshake. Endpoints now seed it at bind;
+  setup takes about 2 ms on loopback.
+
 ### Added — Milestone 1 (foundation)
 - Cargo workspace (Rust 2024 edition) with strict lints: undocumented
   `unsafe`, `todo!` and `unimplemented!` are denied.

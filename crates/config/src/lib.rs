@@ -51,7 +51,21 @@ pub enum ConfigError {
 pub struct Config {
     pub device: DeviceConfig,
     pub input: InputConfig,
+    pub network: NetworkConfig,
     pub logging: LoggingConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NetworkConfig {
+    /// UDP port the agent listens on for paired devices.
+    pub port: u16,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self { port: 47800 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -148,6 +162,9 @@ fn invalid(field: &'static str, reason: impl Into<String>) -> ConfigError {
 
 impl Config {
     pub fn validate(&self) -> Result<(), ConfigError> {
+        if self.network.port == 0 {
+            return Err(invalid("network.port", "must be a fixed port (1-65535)"));
+        }
         let name = &self.device.name;
         if name.len() > 64 {
             return Err(invalid("device.name", "must be at most 64 bytes"));
@@ -310,6 +327,19 @@ mod tests {
         let cfg = Config::from_toml("[device]\nname = \"win11\"\n", Path::new("x")).unwrap();
         assert_eq!(cfg.device.name, "win11");
         assert_eq!(cfg.input, InputConfig::default());
+    }
+
+    #[test]
+    fn network_port_defaults_and_zero_rejected() {
+        assert_eq!(Config::default().network.port, 47800);
+        let err = Config::from_toml("[network]\nport = 0\n", Path::new("x"));
+        assert!(matches!(
+            err,
+            Err(ConfigError::Invalid {
+                field: "network.port",
+                ..
+            })
+        ));
     }
 
     #[test]

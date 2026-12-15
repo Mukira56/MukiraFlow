@@ -20,6 +20,25 @@ relaxed atomic operations, so it is safe to call on the input thread.
 
 ## Measured results
 
+### Transport (Parrot machine, i5-6300U, Linux 7.2, release build, loopback)
+
+Measured 2026-12-15 with `mukiraflow-agent ping 127.0.0.1:<port> 30`
+against a `run` agent in a second process. This is the authenticated
+control-stream round trip (encode, QUIC/TLS, decode, reply), not input
+latency, and loopback has no radio.
+
+| | min | avg | p99 | max |
+|---|---|---|---|---|
+| Heartbeat RTT | 0.27 ms | 0.80 ms | 1.64 ms | 1.64 ms |
+| Connection setup (QUIC + Hello) | ~2 ms | | | |
+
+Connection setup was 155–266 ms before a fix: aws-lc seeds its random
+generator from CPU-jitter entropy on the first draw in a process
+(80–90 ms, measured), and that landed inside the first handshake on *both*
+sides. `Endpoint::bind` now draws once up front.
+
+### Micro-benchmarks
+
 Benchmarks: `cargo bench -p mf-protocol` and `cargo bench -p mf-diagnostics`.
 
 The numbers below come from the development laptop (Intel Core i5-6300U,

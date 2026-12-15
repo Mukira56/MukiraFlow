@@ -15,10 +15,14 @@ mf-config.workspace = true
 mf-diagnostics.workspace = true
 mf-platform.workspace = true
 mf-protocol.workspace = true
+mf-network.workspace = true
 mf-input-core.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
 
 [lints]
 workspace = true

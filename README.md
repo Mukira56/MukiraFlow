@@ -5,8 +5,9 @@ clipboard and files to follow. Native, encrypted and local-only, with no
 cloud or account. Targets: **Windows 11** and **Parrot OS** (X11 and
 Wayland), with an architecture built for more.
 
-> **Status: 0.1.0, Milestone 1 (foundation).** MukiraFlow cannot share
-> input yet. Read on to see exactly what exists.
+> **Status: 0.1.0, Milestone 2 in progress (networking).** Two machines can
+> pair and hold an encrypted, mutually authenticated connection. MukiraFlow
+> cannot share input yet. Read on to see exactly what exists.
 
 ## What works today
 
@@ -26,11 +27,25 @@ Wayland), with an architecture built for more.
   * the input-ownership state machine;
   * receiver-side stale-event filtering;
   * the stuck-key guarantee (release everything held, plus a watchdog).
+* **Encrypted pairing and connections** (`mf-network`). Each device has an
+  Ed25519 identity. Devices pair by comparing a 6-digit code on both
+  screens, then connect over QUIC/TLS 1.3 with pinned keys. Unpaired and
+  revoked devices are refused. CLI only for now:
+
+  ```sh
+  # on machine B                          # on machine A
+  mukiraflow-agent pair --listen          mukiraflow-agent pair <B's IP>
+  # compare the codes, type y on both
+  mukiraflow-agent run                    mukiraflow-agent ping <B's IP>
+  ```
+
+  On Windows, the firewall asks the first time the agent listens. Allow
+  **Private** networks only. The installer (M9) will add the rule itself.
 * **Instrumentation.** A lock-free latency histogram (P50/P95/P99/P99.9).
 
 ## What does not exist yet
 
-Networking, pairing, input capture and injection, screen switching,
+LAN discovery (mDNS), agent IPC for the desktop app, reconnection, input capture and injection, screen switching,
 clipboard, file transfer and installers. See the roadmap below.
 
 ## Quick start
@@ -58,7 +73,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 |---|---|---|
 | 0 | Environment discovery | done (Windows); Parrot pending probe run |
 | 1 | Foundation | in progress, see CHANGELOG |
-| 2 | Identity, pairing, QUIC, agent IPC | next |
+| 2 | Identity, pairing, QUIC, agent IPC | in progress: identity, pairing, QUIC, registry done; discovery, IPC, reconnection next |
 | 3 | Input capture and injection | |
 | 4 | Screen topology and edge switching | |
 | 5 | Clipboard | |

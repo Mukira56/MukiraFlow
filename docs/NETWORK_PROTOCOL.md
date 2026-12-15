@@ -2,31 +2,57 @@
 
 **Version:** 1.0 (`mf_protocol::version::CURRENT`)
 
-Implemented in `crates/protocol`: the message definitions, the
-encoding, version negotiation and the size limits. The QUIC transport that
-carries these messages is Milestone 2 and does not exist yet.
+Messages, encoding, version negotiation and size limits: `crates/protocol`.
+Transport, pairing and trust: `crates/network` (Milestone 2).
 
-## Transport (Milestone 2, designed)
+## Transport (implemented)
 
-* QUIC (RFC 9000) via `quinn`, TLS 1.3 via `rustls`.
-* **0-RTT is disabled**, because 0-RTT data can be replayed. The 1-RTT data
-  QUIC protects against replay at the transport layer.
-* Each device presents a self-signed certificate. Peers authenticate by
-  pinning the certificate's public key, which is exchanged during pairing
-  (see SECURITY_MODEL.md). Connections from unpaired keys are closed right
-  after the handshake.
-* Default UDP port: 47800. Discovery: mDNS/DNS-SD service
-  `_mukiraflow._udp.local`.
+* QUIC (RFC 9000) via `quinn`, TLS 1.3 only via `rustls` with the
+  `aws-lc-rs` provider. Key exchange prefers hybrid post-quantum
+  X25519MLKEM768 (ADR-0005).
+* **0-RTT is disabled** on both sides (`max_early_data_size = 0`,
+  `enable_early_data = false`, asserted by a test), because 0-RTT data can be
+  replayed.
+* **Mutual authentication.** Each device presents a self-signed certificate
+  over its long-term Ed25519 key; client certificates are mandatory. The
+  verifiers check only that the peer holds the key (the TLS 1.3
+  CertificateVerify signature). Its identity is the SHA-256 of the
+  certificate's SubjectPublicKeyInfo (the *fingerprint*, shown as
+  `3fa2-91c0-7d1e-b604`).
+* **Trust check right after the handshake.** In a normal session, a key
+  that is not paired, or is revoked, gets an immediate QUIC close with
+  application code 1 before any protocol message is read.
+* **ALPN** separates the two kinds of connection: `mukiraflow/1` (sessions)
+  and `mukiraflow-pair/1` (pairing). A server in one mode closes a connection
+  in the other mode with code 2.
+* Default UDP port: 47800 (`[network] port`). Keep-alive 500 ms, idle
+  timeout 5 s, initial RTT estimate 10 ms (LAN).
+* Discovery (mDNS/DNS-SD `_mukiraflow._udp.local`): designed, not
+  implemented. Peers are addressed by host or IP for now.
+
+### Close codes
+
+| Code | Meaning |
+|---|---|
+| 0 | normal |
+| 1 | untrusted: not paired, or revoked |
+| 2 | protocol violation, wrong mode or handshake timeout (5 s) |
+| 3 | no common protocol version |
+| 4 | pairing rejected by the user |
 
 ## Channels
 
 | Channel | QUIC primitive | Max payload | Messages |
 |---|---|---|---|
 | control | bidirectional stream 0 | 64 KiB | `ControlMessage` |
-| input | unidirectional stream, controller → receiver | 64 B | `InputFrame` |
+| input | unidirectional stream, controller → receiver, kind byte `0x01` | 64 B | `InputFrame` |
 | motion | datagrams | 64 B | `MotionDatagram` |
 | clipboard | per-transfer streams | M5 | — |
 | files | per-transfer streams | M6 | — |
+
+Every unidirectional stream starts with one *stream kind* byte so that
+later milestones can add clipboard and file streams. An unknown kind is a
+protocol error. The input stream is scheduled at the highest priority.
 
 ## Framing
 
@@ -64,6 +90,22 @@ fields are written in declaration order.
 3. The connection initiator sends `VersionSelected(v)`. The responder checks
    it matches its own result.
 
+## Pairing
+
+Uses ALPN `mukiraflow-pair/1`, then the same Hello handshake. Both devices
+then display a 6-digit code:
+
+```
+code = LE_u64(TLS-Exporter("EXPORTER-mukiraflow-pairing-sas-v1",
+                           context = min(fpA,fpB) ‖ max(fpA,fpB), 8 bytes)) mod 10^6
+```
+
+The exporter secret depends on the whole handshake transcript, including
+both certificates, so a man in the middle (who must run two handshakes)
+produces different codes on the two devices. After its user confirms, each
+side sends `PairingConfirmed` (or `PairingRejected`). A device records the
+peer **only after sending and receiving `PairingConfirmed`**.
+
 ## Control session
 
 ```
@@ -92,7 +134,8 @@ controller                         receiver
 ### ControlMessage (index: variant)
 0 `Hello(Hello)` · 1 `VersionSelected(ProtocolVersion)` · 2 `Grant{epoch, entry}` ·
 3 `GrantAccepted{epoch}` · 4 `GrantRejected{epoch, reason}` · 5 `Revoke{epoch}` ·
-6 `Heartbeat{sent_micros}` · 7 `HeartbeatAck{echoed_micros}` · 8 `Goodbye`
+6 `Heartbeat{sent_micros}` · 7 `HeartbeatAck{echoed_micros}` · 8 `Goodbye` ·
+9 `PairingConfirmed` · 10 `PairingRejected`
 
 ### InputEvent
 0 `Button{button, pressed, at}` · 1 `Wheel{dx, dy}` (1/120 detent) ·

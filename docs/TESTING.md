@@ -24,6 +24,10 @@ CI runs all of these on Windows and Ubuntu for every push.
 | Duplicate / stale events | `duplicate_and_stale_input_dropped`, `motion_keeps_only_newest`, `click_fences_older_motion` | unit |
 | Unauthorized controller | `grant_arbitration`, `wrong_peer_and_epoch_dropped` | unit |
 | Config validation | `mf-config` tests | unit |
+| Device authentication, unauthorized/revoked rejection | `unpaired_peer_is_refused_on_both_sides`, `one_sided_trust_is_refused`, `revoked_peer_is_refused`, `pairing_mode_and_session_mode_do_not_mix` | integration (loopback QUIC) |
+| Pairing | `pairing_both_confirm_then_session_works`, `pairing_rejected_by_either_side_pairs_nobody`, `different_connections_give_different_codes` | integration |
+| Input stream order, datagrams | `paired_peers_handshake_and_exchange_input`, `malformed_datagrams_are_counted_and_skipped` | integration |
+| Key storage | `key_file_is_owner_only_and_loose_mode_refused`, `dpapi::roundtrip` (Windows) | unit |
 | Environment detection | `classifies_proc_input_devices`, `display_server_precedence`, `probe_runs_and_serializes` | unit |
 
 ## Not yet testable (and why)
@@ -31,8 +35,7 @@ CI runs all of these on Windows and Ubuntu for every push.
 | Requirement | Blocked on |
 |---|---|
 | Mouse/keyboard capture and injection | OS backends (M3). Needs a real desktop session: CI runners are headless, and Windows hooks need an interactive desktop. |
-| Network interruption and reconnection | QUIC transport (M2) |
-| Device authentication and unauthorized connection rejection | pairing (M2) |
+| Network interruption and reconnection | reconnect logic in the agent (rest of M2) and a real Wi-Fi link |
 | Screen-edge transitions and coordinate mapping | screen manager (M4) |
 | Clipboard, file transfer, drag and drop | M5–M7 |
 

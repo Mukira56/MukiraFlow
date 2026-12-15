@@ -1,14 +1,18 @@
 //! MukiraFlow background agent.
 //!
-//! Milestone 1 scope — what this binary actually does today:
-//! * `run`: load and validate configuration, start structured logging,
-//!   probe the environment and log findings, then wait for Ctrl-C / SIGTERM
-//!   and shut down cleanly. No networking or input handling yet.
+//! What this binary does today (Milestone 2, networking):
+//! * `run`: load configuration, start logging, probe the environment, then
+//!   accept authenticated connections from paired devices on UDP
+//!   `network.port` and answer heartbeats until Ctrl-C / SIGTERM. Input
+//!   injection is Milestone 3.
+//! * `identity`, `pair`, `devices`, `revoke`, `ping`: see USAGE.
 //! * `probe [--json]`: print the environment report and exit with status 2
 //!   if any blocker was found.
 //! * `paths`: print the config and log locations.
 
 use std::process::ExitCode;
+
+mod net;
 
 use mf_config::{Config, Paths};
 use mf_diagnostics::{LogSettings, init_logging};
@@ -22,6 +26,16 @@ commands:
   run            start the agent (foreground)
   probe [--json] report environment readiness; exit 2 if blockers found
   paths          show configuration and log locations
+  identity       show this device's name and key fingerprint
+  pair --listen [port]
+                 wait for a device to pair with this one
+  pair <host[:port]>
+                 pair with a device that is waiting (`pair --listen`)
+  devices        list paired and revoked devices
+  revoke <fingerprint-prefix>
+                 stop trusting a paired device
+  ping <host[:port]> [count]
+                 authenticated round-trip test to a paired device
   --version      print version information";
 
 fn main() -> ExitCode {
@@ -35,6 +49,20 @@ fn main() -> ExitCode {
         ["probe"] => probe(false),
         ["probe", "--json"] => probe(true),
         ["paths"] => paths(),
+        ["identity"] => with_net(net::identity),
+        ["devices"] => with_net(net::devices),
+        ["revoke", prefix] => with_net(|c| net::revoke(c, prefix)),
+        ["pair", "--listen"] => with_net(|c| net::pair(c, Some(DEFAULT_PORT), None)),
+        ["pair", "--listen", port] => match port.parse() {
+            Ok(p) => with_net(|c| net::pair(c, Some(p), None)),
+            Err(_) => usage_error(),
+        },
+        ["pair", target] => with_net(|c| net::pair(c, None, Some(target))),
+        ["ping", target] => with_net(|c| net::ping(c, target, 10)),
+        ["ping", target, n] => match n.parse() {
+            Ok(n) if n > 0 => with_net(|c| net::ping(c, target, n)),
+            _ => usage_error(),
+        },
         ["--version"] | ["-V"] => {
             println!(
                 "mukiraflow-agent {} (protocol {})",
@@ -47,9 +75,28 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(64)
+        _ => usage_error(),
+    }
+}
+
+const DEFAULT_PORT: u16 = mf_network::transport::DEFAULT_PORT;
+
+fn usage_error() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(64)
+}
+
+/// Load paths, config and identity, then run a networking command.
+fn with_net(f: impl FnOnce(&net::Ctx) -> ExitCode) -> ExitCode {
+    let ctx = Paths::discover().map_err(|e| e.to_string()).and_then(|p| {
+        let cfg = Config::load(&p.config_file()).map_err(|e| e.to_string())?;
+        net::Ctx::load(p, &cfg.device.name)
+    });
+    match ctx {
+        Ok(ctx) => f(&ctx),
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -91,11 +138,7 @@ fn run() -> ExitCode {
         }
     };
 
-    let name = if cfg.device.name.is_empty() {
-        mf_platform::hostname().unwrap_or_else(|| "unnamed".into())
-    } else {
-        cfg.device.name.clone()
-    };
+    let name = net::device_name(&cfg.device.name);
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         protocol = %mf_protocol::version::CURRENT,
@@ -124,14 +167,26 @@ fn run() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let outcome = rt.block_on(shutdown_signal());
-    match outcome {
-        Ok(signal) => {
-            tracing::info!(signal, "shutdown requested; agent stopped cleanly");
+    let ctx = match net::Ctx::load(paths, &cfg.device.name) {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("device identity unavailable: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let shutdown = async {
+        match shutdown_signal().await {
+            Ok(signal) => tracing::info!(signal, "shutdown requested"),
+            Err(e) => tracing::error!(error = %e, "signal handling failed; stopping"),
+        }
+    };
+    match rt.block_on(net::listen(&ctx, cfg.network.port, shutdown)) {
+        Ok(()) => {
+            tracing::info!("agent stopped cleanly");
             ExitCode::SUCCESS
         }
         Err(e) => {
-            tracing::error!(error = %e, "signal handling failed");
+            tracing::error!("{e}");
             ExitCode::FAILURE
         }
     }

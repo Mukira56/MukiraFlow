@@ -65,6 +65,15 @@ fn golden_control_messages() {
         stream_payload(&revoke, FrameLimit::CONTROL),
         vec![5, 0xAC, 0x02]
     );
+    // Appended in 1.0 before release: indices 9 and 10 are fixed from now on.
+    assert_eq!(
+        stream_payload(&ControlMessage::PairingConfirmed, FrameLimit::CONTROL),
+        vec![9]
+    );
+    assert_eq!(
+        stream_payload(&ControlMessage::PairingRejected, FrameLimit::CONTROL),
+        vec![10]
+    );
 }
 
 #[test]
