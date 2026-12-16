@@ -54,7 +54,10 @@ replace both secrets, and ship that build to every user by hand.
    * builds the agent for Windows and Linux;
    * builds and signs the app (Windows installer, Linux AppImage), each with the agent inside;
    * writes `SHA256SUMS` and `latest.json`;
-   * publishes everything to both repositories.
+   * publishes everything to both repositories, with notes that open with which file to download;
+   * deletes the older releases in both repositories, so each shows one release. Version tags stay in
+     this repository. Installed apps are unaffected, because they read only the latest release's
+     `latest.json`.
 
    It stops if the tag does not match the version.
 

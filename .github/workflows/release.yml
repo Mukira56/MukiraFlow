@@ -192,12 +192,33 @@ jobs:
           PY
           cat latest.json
 
+      - name: Release notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          V="${TAG#v}"
+          cat > notes.md <<EOF
+          ## Download
+
+          | Your computer | File | Then |
+          |---|---|---|
+          | **Windows 10 or 11** | \`MukiraFlow-$V-windows-x64-setup.exe\` | Run it. No administrator rights needed. |
+          | **Linux** | \`MukiraFlow-$V-linux-x86_64.AppImage\` | \`chmod +x\` it, then run it. |
+
+          Open the app and choose **Start the agent**, then pair your computers under **Devices**. After that the app updates itself, and it checks the signature of every update.
+
+          You don't need the other files. \`latest.json\` and the \`.sig\` files are for self-update, \`mukiraflow-agent-*\` is the background agent on its own, and \`SHA256SUMS\` holds the checksums.
+
+          Older versions are removed when a new one is published.
+          EOF
+          cat notes.md
+
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          flags=(--draft --generate-notes --verify-tag --title "$GITHUB_REF_NAME")
+          flags=(--draft --generate-notes --notes-file notes.md --verify-tag --title "MukiraFlow $GITHUB_REF_NAME")
           case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             # A release made by hand for this tag already exists: add the files to it.
@@ -206,6 +227,8 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "${flags[@]}" dist/*
             gh release edit "$GITHUB_REF_NAME" --draft=false
           fi
+          gh release list --limit 100 --json tagName -q '.[].tagName' | grep -vxF "$GITHUB_REF_NAME" |
+            while read -r old; do gh release delete "$old" --yes; done
 
       - name: Publish to the public releases repository
         env:
@@ -216,13 +239,7 @@ jobs:
             echo "::warning::RELEASES_TOKEN is not set; the update feed was not published"
             exit 0
           fi
-          cat > notes.md <<EOF
-          MukiraFlow $TAG.
-
-          * **Windows 10/11:** download \`MukiraFlow-${TAG#v}-windows-x64-setup.exe\` and run it. No administrator rights are needed.
-          * **Linux:** download \`MukiraFlow-${TAG#v}-linux-x86_64.AppImage\`, mark it executable, and run it.
-          * **Agent only:** \`mukiraflow-agent-windows-x64.exe\` / \`mukiraflow-agent-linux-x86_64\`.
-
-          The app updates itself from here and verifies the signature of every update.
-          EOF
-          gh release create "$TAG" --repo Mukira56/MukiraFlow-releases --title "MukiraFlow $TAG" --notes-file notes.md dist/*
+          R=Mukira56/MukiraFlow-releases
+          gh release create "$TAG" --repo "$R" --title "MukiraFlow $TAG" --notes-file notes.md dist/*
+          gh release list --repo "$R" --limit 100 --json tagName -q '.[].tagName' | grep -vxF "$TAG" |
+            while read -r old; do gh release delete "$old" --repo "$R" --yes --cleanup-tag; done
