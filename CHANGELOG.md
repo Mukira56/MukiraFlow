@@ -10,6 +10,13 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 - Incoming files now appear in the app as well (from whom, progress, then where they were saved).
 - `status` includes the agent's live transfers; the app polls every 400 ms while one is active.
 
+### Fixed — Start the agent on Windows
+- **Start the agent** in the desktop app failed on Windows with "the agent was installed but did not
+  start". `install` launched the agent through `conhost --headless`, which exits as soon as its input
+  ends, and the app runs `install` with its input closed. `install` now starts the agent directly,
+  without a window and without passing on its own input and output handles, so the app no longer
+  waits on an agent that keeps them open. Starting at sign-in is unchanged.
+
 ## [0.1.0-preview.3] — 2026-12-16
 
 ### Added — measurement
