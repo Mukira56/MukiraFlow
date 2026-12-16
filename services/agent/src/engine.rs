@@ -42,6 +42,7 @@ pub struct PeerLink {
 #[derive(Debug)]
 pub enum EngineIn {
     Capture(CaptureEvent),
+    CaptureReady(CaptureCtl),
     PeerUp {
         id: PeerId,
         name: String,
@@ -122,8 +123,9 @@ struct Peer {
 /// Critical events typed while the grant is in flight are kept (in order)
 /// and sent once the peer accepts.
 const MAX_PENDING: usize = 64;
-/// After a refused or timed-out grant, ignore that edge briefly so a pointer
-/// resting against it does not hammer the peer.
+/// After a refused or timed-out grant, or after the pointer comes back, ignore
+/// that edge briefly so a pointer resting against it neither hammers the peer
+/// nor bounces straight back across.
 const EDGE_COOLDOWN: Duration = Duration::from_millis(750);
 
 pub struct Engine {
@@ -238,6 +240,7 @@ impl Engine {
     fn handle(&mut self, ev: EngineIn) {
         match ev {
             EngineIn::Capture(c) => self.on_capture(c),
+            EngineIn::CaptureReady(c) => self.on_capture_ready(c),
             EngineIn::PeerUp {
                 id,
                 name,
@@ -421,6 +424,25 @@ impl Engine {
 
     // ---------------------------------------------------------- capture
 
+    fn on_capture_ready(&mut self, c: CaptureCtl) {
+        let desktop = c.desktop();
+        let moved = desktop != self.capture.desktop();
+        self.capture = c;
+        tracing::info!(
+            capture = self.capture.kind(),
+            ?desktop,
+            "capture backend ready"
+        );
+        if moved {
+            let ids: Vec<PeerId> = self.peers.keys().copied().collect();
+            for id in ids {
+                self.send_control(id, ControlMessage::Screen(desktop));
+            }
+        }
+        self.sides_applied = None;
+        self.update_sides();
+    }
+
     fn on_capture(&mut self, ev: CaptureEvent) {
         match ev {
             CaptureEvent::Entered { side, at } => self.on_entered(side, at),
@@ -445,6 +467,9 @@ impl Engine {
                 self.forward(InputEvent::Key { usage, pressed });
             }
             CaptureEvent::Emergency => self.emergency("hotkey Ctrl+Alt+F12"),
+            CaptureEvent::Overflow => {
+                self.emergency("captured input arrived faster than it could be handled")
+            }
             CaptureEvent::Lost => {
                 if !matches!(self.ownership.route(), Route::Local)
                     || matches!(self.ownership.state(), State::TransitionPending { .. })
@@ -510,6 +535,7 @@ impl Engine {
                 };
                 let back = layout::return_point(self.capture.desktop(), side, pos, screen);
                 tracing::debug!(?back, "pointer returned");
+                self.cooldown = Some((side, Instant::now() + EDGE_COOLDOWN));
                 let acts = self.ownership.on_return_local();
                 self.cursor = None;
                 self.perform_with_release_at(acts, back);

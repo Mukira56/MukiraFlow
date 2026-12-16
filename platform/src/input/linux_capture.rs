@@ -305,11 +305,8 @@ async fn run(
         }};
     }
 
-    let emit = |ev: CaptureEvent| {
-        if out.try_send(ev).is_err() {
-            tracing::warn!("capture event queue full; event dropped");
-        }
-    };
+    let out = super::Outbox::new(out);
+    let emit = |ev: CaptureEvent| out.emit(ev);
 
     loop {
         tokio::select! {

@@ -71,7 +71,7 @@ pub fn virtual_desktop() -> Rect {
 const MSG_RELEASE: u32 = WM_APP + 1;
 
 /// Shared between the hook thread and the rest of the agent.
-static EVENTS: OnceLock<mpsc::Sender<CaptureEvent>> = OnceLock::new();
+static EVENTS: OnceLock<super::Outbox> = OnceLock::new();
 /// Bit per `Side` that has a connected peer (see `side_bit`).
 static ACTIVE_SIDES: AtomicU8 = AtomicU8::new(0);
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -108,10 +108,10 @@ thread_local! {
 }
 
 fn emit(ev: CaptureEvent) {
-    if let Some(tx) = EVENTS.get() {
+    if let Some(out) = EVENTS.get() {
         // Never block in a hook. A full queue means the agent is stalled;
         // dropping is safer than freezing every mouse on the system.
-        let _ = tx.try_send(ev);
+        out.emit(ev);
     }
 }
 
@@ -330,7 +330,7 @@ pub struct WindowsCapture {
 impl WindowsCapture {
     /// Start the hook thread. Only one capture may exist per process.
     pub fn start(events: mpsc::Sender<CaptureEvent>) -> std::io::Result<Self> {
-        if EVENTS.set(events).is_err() {
+        if EVENTS.set(super::Outbox::new(events)).is_err() {
             return Err(std::io::Error::other("input capture already started"));
         }
         let thread = std::thread::Builder::new()
