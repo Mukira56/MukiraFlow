@@ -156,6 +156,64 @@ pub fn status() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+pub fn stats() -> ExitCode {
+    use mf_ipc::{Request, request};
+    let v = match request(&Request::Stats) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let n = |k: &str| v.get(k).and_then(serde_json::Value::as_u64).unwrap_or(0);
+    let ms = |h: &serde_json::Value, k: &str| {
+        h.get(k)
+            .and_then(serde_json::Value::as_u64)
+            .map_or_else(|| "-".to_owned(), |us| format!("{:.2}", us as f64 / 1000.0))
+    };
+    println!(
+        "{:<34} {:>8} {:>8} {:>8} {:>8} {:>8}",
+        "milliseconds", "count", "p50", "p95", "p99", "max"
+    );
+    for (key, label) in [
+        ("send", "captured here → sent"),
+        ("inject", "arrived here → injected"),
+        ("rtt", "round trip to the peer"),
+    ] {
+        let h = v.get(key).cloned().unwrap_or_default();
+        println!(
+            "{label:<34} {:>8} {:>8} {:>8} {:>8} {:>8}",
+            h.get("count")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            ms(&h, "p50_us"),
+            ms(&h, "p95_us"),
+            ms(&h, "p99_us"),
+            ms(&h, "max_us")
+        );
+    }
+    println!(
+        "sent       motion {}, keys/buttons/wheel {}",
+        n("motion_sent"),
+        n("input_sent")
+    );
+    println!(
+        "received   motion {} ({} out of date), keys/buttons/wheel {}",
+        n("motion_received"),
+        n("motion_stale"),
+        n("input_received")
+    );
+    let (span, got) = (n("seq_span"), n("seq_received"));
+    if span > 0 {
+        let lost = span.saturating_sub(got);
+        println!(
+            "lost       {lost} of {span} packets ({:.2} %)",
+            lost as f64 * 100.0 / span as f64
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 /// `send <device> <file>...`: send files to a connected device through the
 /// running agent.
 pub fn send_files(device: &str, files: &[&str]) -> ExitCode {
@@ -1056,7 +1114,10 @@ pub async fn serve(
     let forwarder = tokio::spawn(async move {
         while let Some(ev) = cap_rx.recv().await {
             if fwd
-                .send(crate::engine::EngineIn::Capture(ev))
+                .send(crate::engine::EngineIn::Capture(
+                    ev,
+                    std::time::Instant::now(),
+                ))
                 .await
                 .is_err()
             {

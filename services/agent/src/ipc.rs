@@ -333,6 +333,16 @@ async fn answer(shared: &Shared, req: Request) -> Response {
             Err(e) => Response::err(e),
         },
         Request::PairState => Response::ok(shared.pair.state()),
+        Request::Stats => {
+            let (tx, rx) = oneshot::channel();
+            if shared.engine.send(EngineIn::Stats(tx)).await.is_err() {
+                return Response::err("the input engine is not running");
+            }
+            match tokio::time::timeout(Duration::from_secs(1), rx).await {
+                Ok(Ok(s)) => Response::ok(json!(s)),
+                _ => Response::err("the input engine did not answer"),
+            }
+        }
         Request::Quit => {
             tracing::info!("asked to quit over the control interface");
             let _ = shared.quit.send(true);

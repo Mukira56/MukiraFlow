@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use mf_diagnostics::LatencyHistogram;
+use mf_diagnostics::{HistogramSnapshot, LatencyHistogram};
 use mf_input_core::Timings;
 use mf_input_core::controlled::{Apply, ControlledSide};
 use mf_input_core::layout::{self, RemoteCursor, Step};
@@ -41,7 +41,7 @@ pub struct PeerLink {
 
 #[derive(Debug)]
 pub enum EngineIn {
-    Capture(CaptureEvent),
+    Capture(CaptureEvent, Instant),
     CaptureReady(CaptureCtl),
     PeerUp {
         id: PeerId,
@@ -61,10 +61,12 @@ pub enum EngineIn {
     Input {
         id: PeerId,
         frame: InputFrame,
+        at: Instant,
     },
     Motion {
         id: PeerId,
         d: MotionDatagram,
+        at: Instant,
     },
     /// A paired device's screen was placed or moved (`layout` command).
     PeerSide {
@@ -73,6 +75,7 @@ pub enum EngineIn {
     },
     /// Snapshot for the local control interface.
     Status(tokio::sync::oneshot::Sender<EngineStatus>),
+    Stats(tokio::sync::oneshot::Sender<EngineStats>),
     /// Release everything and take local control back (UI button).
     Emergency,
     /// The link to a connected peer, by name (case-insensitive) or
@@ -100,6 +103,57 @@ pub struct EngineStatus {
     /// The device being controlled, or controlling us.
     pub with: Option<String>,
     pub peers: Vec<PeerStatus>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct EngineStats {
+    pub send: HistogramSnapshot,
+    pub inject: HistogramSnapshot,
+    pub rtt: HistogramSnapshot,
+    pub motion_sent: u64,
+    pub input_sent: u64,
+    pub motion_received: u64,
+    pub motion_stale: u64,
+    pub input_received: u64,
+    pub seq_span: u64,
+    pub seq_received: u64,
+}
+
+#[derive(Debug, Default)]
+struct SeqSpan {
+    current: Option<(PeerId, Epoch, u32, u32, u64)>,
+    span: u64,
+    got: u64,
+}
+
+impl SeqSpan {
+    fn see(&mut self, peer: PeerId, epoch: Epoch, seq: u32) {
+        match &mut self.current {
+            Some((p, e, first, last, n)) if *p == peer && *e == epoch => {
+                *first = (*first).min(seq);
+                *last = (*last).max(seq);
+                *n += 1;
+            }
+            _ => {
+                self.close();
+                self.current = Some((peer, epoch, seq, seq, 1));
+            }
+        }
+    }
+
+    fn close(&mut self) {
+        if let Some((_, _, first, last, n)) = self.current.take() {
+            self.span += u64::from(last - first) + 1;
+            self.got += n;
+        }
+    }
+
+    fn totals(&self) -> (u64, u64) {
+        let (span, got) = self
+            .current
+            .map_or((0, 0), |(_, _, f, l, n)| (u64::from(l - f) + 1, n));
+        (self.span + span, self.got + got)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -133,6 +187,11 @@ pub struct Engine {
     /// Clipboard sharing at handoff (`[clipboard] enabled`).
     clip: Option<crate::clipboard::ClipSync>,
     rtt_hist: LatencyHistogram,
+    send_hist: LatencyHistogram,
+    inject_hist: LatencyHistogram,
+    capture_at: Option<Instant>,
+    counts: [u64; 5],
+    seqs: SeqSpan,
     timings: Timings,
     ownership: Ownership<PeerId>,
     controlled: ControlledSide<PeerId>,
@@ -162,6 +221,11 @@ impl Engine {
             me,
             clip,
             rtt_hist: LatencyHistogram::new(),
+            send_hist: LatencyHistogram::new(),
+            inject_hist: LatencyHistogram::new(),
+            capture_at: None,
+            counts: [0; 5],
+            seqs: SeqSpan::default(),
             timings,
             ownership: Ownership::new(timings),
             controlled: ControlledSide::new(timings),
@@ -239,7 +303,11 @@ impl Engine {
 
     fn handle(&mut self, ev: EngineIn) {
         match ev {
-            EngineIn::Capture(c) => self.on_capture(c),
+            EngineIn::Capture(c, at) => {
+                self.capture_at = Some(at);
+                self.on_capture(c);
+                self.capture_at = None;
+            }
             EngineIn::CaptureReady(c) => self.on_capture_ready(c),
             EngineIn::PeerUp {
                 id,
@@ -250,8 +318,8 @@ impl Engine {
             } => self.on_peer_up(id, name, side, fingerprint, link),
             EngineIn::PeerDown { id, conn_id } => self.on_peer_down(id, conn_id),
             EngineIn::Control { id, msg } => self.on_control(id, msg),
-            EngineIn::Input { id, frame } => self.on_input(id, frame),
-            EngineIn::Motion { id, d } => self.on_motion(id, d),
+            EngineIn::Input { id, frame, at } => self.on_input(id, frame, at),
+            EngineIn::Motion { id, d, at } => self.on_motion(id, d, at),
             EngineIn::PeerSide { id, side } => {
                 if let Some(p) = self.peers.get_mut(&id) {
                     p.side = side;
@@ -260,6 +328,28 @@ impl Engine {
             }
             EngineIn::Status(reply) => {
                 let _ = reply.send(self.status());
+            }
+            EngineIn::Stats(reply) => {
+                let (seq_span, seq_received) = self.seqs.totals();
+                let [
+                    motion_sent,
+                    input_sent,
+                    motion_received,
+                    motion_stale,
+                    input_received,
+                ] = self.counts;
+                let _ = reply.send(EngineStats {
+                    send: self.send_hist.snapshot(),
+                    inject: self.inject_hist.snapshot(),
+                    rtt: self.rtt_hist.snapshot(),
+                    motion_sent,
+                    input_sent,
+                    motion_received,
+                    motion_stale,
+                    input_received,
+                    seq_span,
+                    seq_received,
+                });
             }
             EngineIn::Emergency => self.emergency("requested from the app"),
             EngineIn::FindPeer { who, reply } => {
@@ -742,17 +832,28 @@ impl Engine {
         self.capture.release(at);
     }
 
-    fn on_input(&mut self, id: PeerId, frame: InputFrame) {
+    fn on_input(&mut self, id: PeerId, frame: InputFrame, at: Instant) {
+        self.counts[4] += 1;
+        self.seqs.see(id, frame.epoch, frame.seq.0);
         match self.controlled.on_input(id, &frame, Instant::now()) {
-            Ok(Apply::Event(ev)) => self.inject_event(ev),
+            Ok(Apply::Event(ev)) => {
+                self.inject_event(ev);
+                self.inject_hist.record_duration(at.elapsed());
+            }
             Ok(Apply::Releases(r)) => self.inject_all(r),
             Err(d) => tracing::trace!(?d, "input frame discarded"),
         }
     }
 
-    fn on_motion(&mut self, id: PeerId, d: MotionDatagram) {
-        if let Ok(p) = self.controlled.on_motion(id, &d, Instant::now()) {
-            self.inject(|i| i.move_to(p));
+    fn on_motion(&mut self, id: PeerId, d: MotionDatagram, at: Instant) {
+        self.counts[2] += 1;
+        self.seqs.see(id, d.epoch, d.seq.0);
+        match self.controlled.on_motion(id, &d, Instant::now()) {
+            Ok(p) => {
+                self.inject(|i| i.move_to(p));
+                self.inject_hist.record_duration(at.elapsed());
+            }
+            Err(_) => self.counts[3] += 1,
         }
     }
 
@@ -841,6 +942,12 @@ impl Engine {
             Some(p) => p.link.input.try_send(frame).is_err(),
             None => true,
         };
+        if !failed {
+            self.counts[1] += 1;
+            if let Some(t) = self.capture_at {
+                self.send_hist.record_duration(t.elapsed());
+            }
+        }
         if failed {
             // Never drop a key or button silently: end the session instead,
             // which releases everything on both sides.
@@ -848,12 +955,17 @@ impl Engine {
         }
     }
 
-    fn send_motion(&self, peer: PeerId, d: &MotionDatagram) {
+    fn send_motion(&mut self, peer: PeerId, d: &MotionDatagram) {
         let Some(p) = self.peers.get(&peer) else {
             return;
         };
         if let Err(e) = p.link.link.send_motion(d) {
             tracing::trace!(error = %e, "motion datagram not sent");
+            return;
+        }
+        self.counts[0] += 1;
+        if let Some(t) = self.capture_at {
+            self.send_hist.record_duration(t.elapsed());
         }
     }
 }
@@ -875,5 +987,25 @@ async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(d) => tokio::time::sleep_until(tokio::time::Instant::from_std(d)).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seq_span_counts_gaps_per_session() {
+        let mut s = SeqSpan::default();
+        for seq in [1, 2, 4, 3, 7] {
+            s.see(1, Epoch(1), seq);
+        }
+        assert_eq!(s.totals(), (7, 5));
+        for seq in [1, 2] {
+            s.see(1, Epoch(2), seq);
+        }
+        assert_eq!(s.totals(), (9, 7));
+        s.see(2, Epoch(2), 10);
+        assert_eq!(s.totals(), (10, 8));
     }
 }

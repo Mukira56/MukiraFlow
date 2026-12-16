@@ -58,6 +58,7 @@ pub enum Request {
     },
     PairState,
     Quit,
+    Stats,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
