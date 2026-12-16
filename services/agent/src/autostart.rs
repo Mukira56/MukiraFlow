@@ -7,8 +7,9 @@
 //!   runs it with the Wayland/D-Bus environment the portals and clipboard
 //!   need.
 //! * Windows: `%LOCALAPPDATA%\Programs\MukiraFlow\mukiraflow-agent.exe`
-//!   plus an `HKCU\...\Run` value. It starts through `conhost --headless`,
-//!   so no console window appears.
+//!   plus an `HKCU\...\Run` value. At sign-in it starts through
+//!   `conhost --headless`, so no console window appears; `install` starts it
+//!   right away without a window (see `start_detached`).
 
 use std::path::{Path, PathBuf};
 
@@ -142,6 +143,53 @@ fn stop_other_agents() {
         .output();
 }
 
+/// Start the installed agent now, in the background, with no window.
+///
+/// This does not go through `conhost --headless` like the sign-in entry
+/// does: a headless conhost exits as soon as its standard input ends, and
+/// when `install` is run by the desktop app (or any program that captures
+/// its output) that input is already closed, so the agent died before it
+/// logged anything. Started directly with `CREATE_NO_WINDOW` and no standard
+/// handles, it keeps running however `install` itself was started.
+///
+/// Windows hands every inheritable handle to a new process, including the
+/// pipes our own output goes to. The agent would hold those open for as long
+/// as it runs, and a caller waiting for our output to end (the desktop app)
+/// would wait forever. So ours are made non-inheritable first; `install`
+/// exits right after this, so nothing else needs them.
+#[cfg(windows)]
+fn start_detached(exe: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Stdio;
+    use windows_sys::Win32::Foundation::{
+        HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE, SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    for id in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: GetStdHandle takes no pointers and only reads this
+        // process's handle table.
+        let handle = unsafe { GetStdHandle(id) };
+        if !handle.is_null() && handle != INVALID_HANDLE_VALUE {
+            // SAFETY: `handle` is one of this process's own standard handles,
+            // checked above to be valid. Only its inherit flag is cleared; a
+            // failure leaves it as it was and is harmless.
+            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+        }
+    }
+    std::process::Command::new(exe)
+        .arg("run")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
+        .spawn()
+        .map(drop)
+}
+
 #[cfg(windows)]
 pub fn install() -> Result<String, String> {
     let dir = install_dir()?;
@@ -167,12 +215,7 @@ pub fn install() -> Result<String, String> {
     if !out.status.success() {
         return Err("could not register MukiraFlow to start at sign-in".into());
     }
-    std::process::Command::new("conhost.exe")
-        .args(["--headless"])
-        .arg(&exe)
-        .arg("run")
-        .spawn()
-        .map_err(|e| format!("installed, but could not start the agent: {e}"))?;
+    start_detached(&exe).map_err(|e| format!("installed, but could not start the agent: {e}"))?;
     Ok(format!(
         "installed {}\nMukiraFlow starts when you sign in, and is starting now in the background\n\
          first run: when Windows Firewall asks, allow Private networks only",
