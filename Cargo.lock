@@ -2457,7 +2457,7 @@ dependencies = [
 
 [[package]]
 name = "mf-config"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "directories",
  "serde",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "mf-diagnostics"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "criterion",
  "serde",
@@ -2481,7 +2481,7 @@ dependencies = [
 
 [[package]]
 name = "mf-input-core"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "mf-protocol",
  "proptest",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "mf-ipc"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "libc",
  "mf-protocol",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "mf-network"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "aws-lc-rs",
  "bytes",
@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "mf-platform"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "arboard",
  "ashpd",
@@ -2540,7 +2540,7 @@ dependencies = [
 
 [[package]]
 name = "mf-protocol"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "criterion",
  "postcard",
@@ -2616,7 +2616,7 @@ dependencies = [
 
 [[package]]
 name = "mukiraflow-agent"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "directories",
  "libc",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "mukiraflow-desktop"
-version = "0.1.0-preview.3"
+version = "0.1.0-preview.4"
 dependencies = [
  "mf-ipc",
  "mf-platform",
