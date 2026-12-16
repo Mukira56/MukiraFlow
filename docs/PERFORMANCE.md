@@ -52,8 +52,29 @@ and 8 ms at p99**. This excludes the operating system's own input and
 display pipeline, which this tool cannot see.
 
 Since 97 % or more of the latency is Wi-Fi, optimizing agent code further
-cannot be felt. The spikes are the target. Wi-Fi power saving was on during
-this run; testing with it off is the next measurement.
+cannot be felt. The spikes are the target.
+
+**Wi-Fi power saving on Parrot.** Second run, same test, with power saving
+turned off for the connection (`nmcli connection modify <name>
+802-11-wireless.powersave 2`, then reconnect). It lasted 308 s and was
+mostly typing.
+
+| Milliseconds | Count | p50 | p95 | p99 | max |
+|---|---|---|---|---|---|
+| Parrot: captured → sent | 2133 | 0.01 | 0.02 | 0.03 | 0.05 |
+| Parrot: arrived → injected | 3584 | 0.06 | 0.15 | 0.19 | 0.57 |
+| Round trip, power saving **on** (run 1) | 360 | 6.14 | 10.49 | 15.62 | 68.90 |
+| Round trip, power saving **off** (run 2) | 418 | 6.53 | 13.82 | 17.92 | 18.43 |
+
+Packets: 0 lost of 3585. Agent: 1.89 s of CPU time over 308 s (0.6 % of one
+core, mostly key traffic), 15.8 MB resident.
+
+**Reading.** The worst spike fell from 68.9 ms to 18.4 ms. The median and
+p99 did not improve, and p95 was slightly worse. That is one run each, with a
+different mix of motion and typing, so the only safe conclusion is that
+power saving on Parrot's card can cause the rare long stalls. It is not the
+source of the typical 6 ms. The Windows laptop's Wi-Fi power settings are
+the other half of the round trip and have not been tested.
 
 ### Transport (Parrot machine, i5-6300U, Linux 7.2, release build, loopback)
 
