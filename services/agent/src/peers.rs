@@ -356,7 +356,11 @@ async fn attach(
         while let Ok(d) = l.recv_motion().await {
             // Motion is lossy by design: if the engine is backed up, newer
             // positions will follow.
-            let _ = e.try_send(EngineIn::Motion { id, d });
+            let _ = e.try_send(EngineIn::Motion {
+                id,
+                d,
+                at: Instant::now(),
+            });
         }
     });
 
@@ -397,7 +401,8 @@ async fn read_input(
     loop {
         match rx.recv().await {
             Ok(Some(frame)) => {
-                if e.send(EngineIn::Input { id, frame }).await.is_err() {
+                let at = Instant::now();
+                if e.send(EngineIn::Input { id, frame, at }).await.is_err() {
                     break;
                 }
             }

@@ -34,6 +34,7 @@ usage: mukiraflow-agent <command>
 commands:
   run            start the agent (foreground)
   status         what the running agent is doing
+  stats          input timing and packet counts since the agent started
   install        copy this program to your user folder and start it at login
   uninstall      stop starting at login (keeps pairings)
   release        make the running agent give back all input now
@@ -88,6 +89,7 @@ fn main() -> ExitCode {
         ["devices"] => with_net(net::devices),
         ["discover"] => with_net(net::discover),
         ["status"] => net::status(),
+        ["stats"] => net::stats(),
         ["install"] => report(autostart::install()),
         ["uninstall"] => report(autostart::uninstall()),
         ["release"] => net::release(),
