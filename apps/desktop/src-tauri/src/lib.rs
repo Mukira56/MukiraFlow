@@ -215,6 +215,11 @@ async fn pair_decide(accept: bool) -> Result<serde_json::Value, AgentError> {
 }
 
 #[tauri::command]
+async fn cancel_transfer(id: u64) -> Result<serde_json::Value, AgentError> {
+    agent(Request::CancelTransfer { id }).await
+}
+
+#[tauri::command]
 async fn take_back_control() -> Result<serde_json::Value, AgentError> {
     agent(Request::Emergency).await
 }
@@ -234,6 +239,7 @@ pub fn run() {
             pair_listen,
             pair_with,
             pair_decide,
+            cancel_transfer,
             check_update,
             install_update,
             start_bundled_agent,

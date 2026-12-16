@@ -23,6 +23,7 @@ export const setLayout = (fingerprint: string, side: Side | null) =>
 export const revokeDevice = (fingerprint: string) => call("revoke_device", { fingerprint });
 export const takeBackControl = () => call("take_back_control");
 export const sendFile = <T>(device: string, path: string) => call<T>("send_file", { device, path });
+export const cancelTransfer = (id: number) => call<null>("cancel_transfer", { id });
 
 export interface UpdateInfo {
   version: string;

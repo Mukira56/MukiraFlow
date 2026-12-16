@@ -5,6 +5,8 @@ interface Props {
   items: Transfer[];
   live: LiveTransfer[];
   onClear: () => void;
+  onCancelLive: (id: number) => void;
+  onCancelWaiting: (id: number) => void;
 }
 
 function stateText(t: Transfer): string {
@@ -19,6 +21,8 @@ function stateText(t: Transfer): string {
         : "sent";
     case "failed":
       return "not sent";
+    case "cancelled":
+      return "cancelled";
   }
 }
 
@@ -49,17 +53,17 @@ function incomingText(x: LiveTransfer): string {
     case "done":
       return `received · ${formatBytes(x.size)}`;
     case "failed":
-      return "not received";
+      return x.detail === "cancelled" ? "cancelled" : "not received";
   }
 }
 
-export function Transfers({ items, live, onClear }: Props) {
+export function Transfers({ items, live, onClear, onCancelLive, onCancelWaiting }: Props) {
   const incoming = live.filter((x) => x.direction === "in");
   const outgoing = (t: Transfer) =>
     t.state === "sending"
       ? live.find((x) => x.direction === "out" && x.state === "active" && x.name === t.file && x.peer === t.to)
       : undefined;
-  const finished = items.some((t) => t.state === "sent" || t.state === "failed");
+  const finished = items.some((t) => t.state === "sent" || t.state === "failed" || t.state === "cancelled");
   const empty = items.length === 0 && incoming.length === 0;
   return (
     <section className="transfers" aria-labelledby="transfers-h">
@@ -79,14 +83,26 @@ export function Transfers({ items, live, onClear }: Props) {
       ) : (
         <ul className="transfer-list" aria-live="polite">
           {incoming.map((x) => (
-            <li key={`in-${x.id}`} className={`transfer in ${x.state}`}>
+            <li
+              key={`in-${x.id}`}
+              className={`transfer in ${x.state}${x.detail === "cancelled" ? " cancelled" : ""}`}
+            >
               <span className="transfer-file" title={x.detail ?? x.name}>
                 {x.name}
               </span>
               <span className="transfer-to">← {x.peer}</span>
               <span className="transfer-state">{incomingText(x)}</span>
+              <span className="transfer-act">
+                {x.state === "active" ? (
+                  <button className="text-btn" onClick={() => onCancelLive(x.id)}>
+                    Cancel
+                  </button>
+                ) : null}
+              </span>
               {x.state === "active" ? <Progress x={x} /> : null}
-              {x.state === "failed" && x.detail ? <span className="transfer-reason">{x.detail}</span> : null}
+              {x.state === "failed" && x.detail && x.detail !== "cancelled" ? (
+                <span className="transfer-reason">{x.detail}</span>
+              ) : null}
             </li>
           ))}
           {items.map((t) => {
@@ -98,6 +114,17 @@ export function Transfers({ items, live, onClear }: Props) {
                 </span>
                 <span className="transfer-to">→ {t.to}</span>
                 <span className="transfer-state">{x ? progressText(x) : stateText(t)}</span>
+                <span className="transfer-act">
+                  {x ? (
+                    <button className="text-btn" onClick={() => onCancelLive(x.id)}>
+                      Cancel
+                    </button>
+                  ) : t.state === "waiting" ? (
+                    <button className="text-btn" onClick={() => onCancelWaiting(t.id)}>
+                      Cancel
+                    </button>
+                  ) : null}
+                </span>
                 {x ? <Progress x={x} /> : null}
                 {t.reason ? <span className="transfer-reason">{t.reason}</span> : null}
               </li>

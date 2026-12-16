@@ -210,6 +210,8 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
       }
       return { to: "win-laptop", name, bytes: 3_250_000, secs: 0.41 } as T;
     }
+    case "cancel_transfer":
+      return null as T;
     case "revoke_device":
     case "take_back_control":
       return null as T;

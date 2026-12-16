@@ -183,18 +183,27 @@ impl FileReceiver {
 
     /// Receive into `dir` (created if missing). Returns the final path.
     pub async fn save_into(self, dir: &Path) -> Result<PathBuf, NetError> {
-        self.save_into_progress(dir, &std::sync::atomic::AtomicU64::new(0))
-            .await
+        self.save_into_progress(
+            dir,
+            &std::sync::atomic::AtomicU64::new(0),
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .await
     }
 
     pub async fn save_into_progress(
         mut self,
         dir: &Path,
         progress: &std::sync::atomic::AtomicU64,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<PathBuf, NetError> {
-        let result = self.store(dir, progress).await;
+        let result = self.store(dir, progress, cancel).await;
         match &result {
             Ok(_) => self.answer(answer::STORED, "").await,
+            Err(NetError::Cancelled) => {
+                let _ = self.recv.stop(1u32.into());
+                self.answer(answer::FAILED, "it was cancelled there").await;
+            }
             Err(e) => {
                 let _ = self.recv.stop(1u32.into());
                 self.answer(answer::FAILED, &e.to_string()).await;
@@ -207,6 +216,7 @@ impl FileReceiver {
         &mut self,
         dir: &Path,
         progress: &std::sync::atomic::AtomicU64,
+        cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<PathBuf, NetError> {
         let Some(name) = safe_name(&self.name) else {
             return Err(NetError::Protocol(format!(
@@ -230,6 +240,9 @@ impl FileReceiver {
                 .await
                 .map_err(|e| NetError::Protocol(format!("file stream: {e}")))?
             {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    return Err(NetError::Cancelled);
+                }
                 got += chunk.bytes.len() as u64;
                 if got > self.size {
                     return Err(NetError::Protocol("file larger than announced".into()));

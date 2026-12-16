@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,6 +21,7 @@ struct Entry {
     peer: String,
     size: u64,
     done: Arc<AtomicU64>,
+    cancel: Arc<AtomicBool>,
     started: Instant,
     finished: Option<(Instant, Result<String, String>)>,
 }
@@ -66,10 +67,32 @@ impl Board {
             peer: peer.to_owned(),
             size,
             done: done.clone(),
+            cancel: Arc::default(),
             started: now,
             finished: None,
         });
         (id, done)
+    }
+
+    pub fn cancel_flag(&self, id: u64) -> Arc<AtomicBool> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.1.iter().find(|e| e.id == id).map(|e| e.cancel.clone()))
+            .unwrap_or_default()
+    }
+
+    pub fn cancel(&self, id: u64) -> bool {
+        let Ok(g) = self.inner.lock() else {
+            return false;
+        };
+        match g.1.iter().find(|e| e.id == id && e.finished.is_none()) {
+            Some(e) => {
+                e.cancel.store(true, Ordering::Relaxed);
+                true
+            }
+            None => false,
+        }
     }
 
     pub fn finish(&self, id: u64, result: Result<String, String>) {
@@ -132,6 +155,18 @@ mod tests {
         let s = b.snapshot();
         assert_eq!(s[0]["state"], "done");
         assert_eq!(s[0]["detail"], "/tmp/a.iso");
+    }
+
+    #[test]
+    fn only_active_transfers_can_be_cancelled() {
+        let b = Board::default();
+        let (id, _) = b.start(Direction::Out, "a", "p", 10);
+        let flag = b.cancel_flag(id);
+        assert!(b.cancel(id));
+        assert!(flag.load(Ordering::Relaxed));
+        b.finish(id, Err("cancelled".into()));
+        assert!(!b.cancel(id));
+        assert!(!b.cancel(999));
     }
 
     #[test]

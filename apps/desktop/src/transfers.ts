@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { asAgentError, sendFile } from "./api";
 
-export type TransferState = "waiting" | "sending" | "sent" | "failed";
+export type TransferState = "waiting" | "sending" | "sent" | "failed" | "cancelled";
 
 export interface Transfer {
   id: number;
@@ -28,6 +28,7 @@ export function useTransfers() {
   const [items, setItems] = useState<Transfer[]>([]);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const nextId = useRef(1);
+  const dropped = useRef(new Set<number>());
 
   const update = useCallback((id: number, patch: Partial<Transfer>) => {
     setItems((xs) => xs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
@@ -45,6 +46,7 @@ export function useTransfers() {
       fresh.forEach((t, i) => {
         const path = paths[i] ?? "";
         chain.current = chain.current.then(async () => {
+          if (dropped.current.has(t.id)) return;
           update(t.id, { state: "sending" });
           try {
             const r = await sendFile<SendResult>(device.fingerprint, path);
@@ -52,10 +54,8 @@ export function useTransfers() {
           } catch (e) {
             const msg = asAgentError(e).message;
             const prefix = `${t.file} not sent: `;
-            update(t.id, {
-              state: "failed",
-              reason: msg.startsWith(prefix) ? msg.slice(prefix.length) : msg,
-            });
+            const reason = msg.startsWith(prefix) ? msg.slice(prefix.length) : msg;
+            update(t.id, reason === "cancelled" ? { state: "cancelled" } : { state: "failed", reason });
           }
         });
       });
@@ -67,7 +67,15 @@ export function useTransfers() {
     setItems((xs) => xs.filter((x) => x.state === "waiting" || x.state === "sending"));
   }, []);
 
-  return { items, send, clearFinished };
+  const dropWaiting = useCallback(
+    (id: number) => {
+      dropped.current.add(id);
+      update(id, { state: "cancelled" });
+    },
+    [update],
+  );
+
+  return { items, send, clearFinished, dropWaiting };
 }
 
 export function percent(done: number, size: number): number {

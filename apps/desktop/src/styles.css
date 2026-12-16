@@ -787,7 +787,7 @@ kbd {
 
 .transfer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 150px) 170px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 150px) 170px 48px;
   gap: 2px 16px;
   align-items: baseline;
   padding: 8px 0;
@@ -878,6 +878,11 @@ kbd {
   .transfer-state {
     grid-column: 2;
     grid-row: 1;
+  }
+
+  .transfer-act {
+    grid-column: 2;
+    grid-row: 2;
   }
 }
 
@@ -1084,4 +1089,14 @@ kbd {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--signal);
+}
+
+.transfer-act {
+  text-align: right;
+  font-size: 12px;
+}
+
+.transfer.cancelled .transfer-state,
+.transfer.in.cancelled .transfer-state {
+  color: var(--ink-3);
 }

@@ -19,7 +19,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use mf_protocol::codec::{decode_datagram, decode_frame, encode_datagram, encode_frame};
@@ -179,6 +179,8 @@ pub enum NetError {
     WrongMode,
     #[error("this device is not accepting pairing requests right now")]
     PairingClosed,
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl NetError {
@@ -677,6 +679,18 @@ impl Session {
         self.link.send_file(path, name).await
     }
 
+    pub async fn send_file_progress(
+        &self,
+        path: &std::path::Path,
+        name: &str,
+        progress: &AtomicU64,
+        cancel: &AtomicBool,
+    ) -> Result<u64, NetError> {
+        self.link
+            .send_file_progress(path, name, progress, cancel)
+            .await
+    }
+
     pub async fn accept_file(&self) -> Result<crate::files::FileReceiver, NetError> {
         self.link.accept_file().await
     }
@@ -795,7 +809,7 @@ impl Link {
     /// (its answer comes after the file is synced and renamed), or an error
     /// if the peer refused, failed, or the link broke.
     pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
-        self.send_file_progress(path, name, &AtomicU64::new(0))
+        self.send_file_progress(path, name, &AtomicU64::new(0), &AtomicBool::new(false))
             .await
     }
 
@@ -804,6 +818,7 @@ impl Link {
         path: &std::path::Path,
         name: &str,
         progress: &AtomicU64,
+        cancel: &AtomicBool,
     ) -> Result<u64, NetError> {
         use tokio::io::AsyncReadExt;
         let mut file = tokio::fs::File::open(path).await?;
@@ -816,6 +831,10 @@ impl Link {
         let mut buf = vec![0u8; 256 * 1024];
         let mut sent: u64 = 0;
         while sent < size {
+            if cancel.load(Ordering::Relaxed) {
+                let _ = send.reset(1u32.into());
+                return Err(NetError::Cancelled);
+            }
             let n = file.read(&mut buf).await?;
             if n == 0 {
                 return Err(NetError::Protocol("file shrank while sending".into()));

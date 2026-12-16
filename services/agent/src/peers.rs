@@ -102,7 +102,8 @@ impl Inbox {
         let (id, done) = self
             .board
             .start(crate::transfers::Direction::In, &name, from, size);
-        match f.save_into_progress(&self.dir, &done).await {
+        let stop = self.board.cancel_flag(id);
+        match f.save_into_progress(&self.dir, &done, &stop).await {
             Ok(path) => {
                 tracing::info!(%from, path = %path.display(), size, "file received");
                 self.board.finish(id, Ok(path.display().to_string()));
