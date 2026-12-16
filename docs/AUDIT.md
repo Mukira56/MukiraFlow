@@ -169,6 +169,27 @@ window is minimised or hidden.
 **Fix.** Pause polling while `document.hidden`, and refresh on
 `visibilitychange`.
 
+**Measured (2026-12-16).**
+* The agent's side of polling: 40 polls (status and devices, as the app
+  makes them) over 60 s cost 0.100 % CPU, against 0.116 % with no polling.
+  That is within noise, so nothing measurable.
+* The app itself, open and idle on Parrot: 1.5 % CPU over one 60 s sample
+  (preview.2 AppImage), and about 460 MB resident across the app and its two
+  WebKit processes.
+* The changed build gave samples of 5.7 %, 9.5 %, 2.0 % and 0.7 %. Most of
+  that CPU was the app's GTK process repainting while the laptop was in use,
+  not script work.
+
+This method cannot separate the effect of the polling change from
+repainting caused by the user's activity. The change (no re-render when
+nothing changed, no polling while hidden) is kept because it does strictly
+less work, but no saving is claimed. A fair comparison needs an idle
+machine, or a hidden-window measurement for both builds.
+
+**Memory (not yet addressed).** About 460 MB is the WebKitGTK runtime, not
+MukiraFlow's code. The agent, which does all the work, uses 13–16 MB. The
+app can be closed without affecting sharing.
+
 ### 4.4 No problems found
 
 * **Engine:** no allocation per event on the motion path, apart from the

@@ -67,13 +67,19 @@ export function App() {
       .finally(() => setProbing(false));
   }, [say]);
 
+  const shown = useRef("");
   const refresh = useCallback(async () => {
     try {
       const [s, d] = await Promise.all([getAgentStatus(), getDevices()]);
-      setStatus(s);
-      setDevices(d);
+      const next = JSON.stringify([s, d]);
+      if (next !== shown.current) {
+        shown.current = next;
+        setStatus(s);
+        setDevices(d);
+      }
       setAgentError(null);
     } catch (e) {
+      shown.current = "";
       setAgentError(asAgentError(e));
     }
   }, []);
@@ -86,9 +92,16 @@ export function App() {
   }, [probe, say]);
 
   useEffect(() => {
-    void refresh();
-    const t = window.setInterval(() => void refresh(), POLL_MS);
-    return () => window.clearInterval(t);
+    const tick = () => {
+      if (!document.hidden) void refresh();
+    };
+    tick();
+    const t = window.setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(t);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [refresh]);
 
   const place = async (fp: string, side: Side | null) => {
