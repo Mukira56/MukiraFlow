@@ -59,6 +59,9 @@ pub enum Request {
     PairState,
     Quit,
     Stats,
+    CancelTransfer {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -9,6 +9,8 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
   and a compact meter in the sidebar, visible from every screen, while anything moves.
 - Incoming files now appear in the app as well (from whom, progress, then where they were saved).
 - `status` includes the agent's live transfers; the app polls every 400 ms while one is active.
+- **Cancel** on any transfer in progress or waiting, on either computer. A cancelled receive deletes its
+  partial file, and the sender is told it was cancelled there. New control request `cancel-transfer`.
 
 ### Fixed — Start the agent on Windows
 - **Start the agent** in the desktop app failed on Windows with "the agent was installed but did not

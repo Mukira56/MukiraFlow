@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   asAgentError,
+  cancelTransfer,
   getAgentStatus,
   getAppInfo,
   getDevices,
@@ -365,7 +366,13 @@ export function App() {
               onGoPair={() => setScreen("devices")}
             />
             {transfers.items.length > 0 || reachable.length > 0 || moving.length > 0 ? (
-              <Transfers items={transfers.items} live={moving} onClear={transfers.clearFinished} />
+              <Transfers
+                items={transfers.items}
+                live={moving}
+                onClear={transfers.clearFinished}
+                onCancelLive={(id) => agentCall(() => cancelTransfer(id))}
+                onCancelWaiting={transfers.dropWaiting}
+              />
             ) : null}
           </>
         ) : (

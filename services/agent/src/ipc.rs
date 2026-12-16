@@ -310,7 +310,8 @@ async fn answer(shared: &Shared, req: Request) -> Response {
                 shared
                     .transfers
                     .start(crate::transfers::Direction::Out, &name, &peer, meta.len());
-            match link.send_file_progress(&path, &name, &done).await {
+            let stop = shared.transfers.cancel_flag(id);
+            match link.send_file_progress(&path, &name, &done, &stop).await {
                 Ok(n) => {
                     let secs = t0.elapsed().as_secs_f64();
                     tracing::info!(to = %peer, %name, bytes = n, secs, "file sent");
@@ -346,6 +347,13 @@ async fn answer(shared: &Shared, req: Request) -> Response {
             Err(e) => Response::err(e),
         },
         Request::PairState => Response::ok(shared.pair.state()),
+        Request::CancelTransfer { id } => {
+            if shared.transfers.cancel(id) {
+                Response::ok(serde_json::Value::Null)
+            } else {
+                Response::err("that transfer is not in progress")
+            }
+        }
         Request::Stats => {
             let (tx, rx) = oneshot::channel();
             if shared.engine.send(EngineIn::Stats(tx)).await.is_err() {

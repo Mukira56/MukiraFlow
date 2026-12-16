@@ -156,6 +156,51 @@ async fn paired_peers_handshake_and_exchange_input() {
 }
 
 #[tokio::test]
+async fn either_side_can_cancel_a_file_and_nothing_is_left_behind() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let (mut a, mut b) = (node("sender"), node("receiver"));
+    pair_registries(&mut a, &mut b);
+    let (c, s) = connect(&a, &b, Mode::Normal).await;
+    let (c, s) = (c.unwrap(), s.unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("big.bin");
+    std::fs::write(&src, vec![7u8; 64 * 1024 * 1024]).unwrap();
+    let inbox = dir.path().join("inbox");
+
+    let (got, stop) = (AtomicU64::new(0), AtomicBool::new(false));
+    let (sent, saved) = tokio::join!(c.send_file(&src, "big.bin"), async {
+        let f = s.accept_file().await.unwrap();
+        let save = f.save_into_progress(&inbox, &got, &stop);
+        let watch = async {
+            while got.load(Ordering::Relaxed) == 0 {
+                tokio::task::yield_now().await;
+            }
+            stop.store(true, Ordering::Relaxed);
+        };
+        tokio::join!(save, watch).0
+    });
+    assert!(matches!(saved, Err(NetError::Cancelled)), "{saved:?}");
+    let err = sent.unwrap_err().to_string();
+    assert!(err.contains("cancelled there"), "{err}");
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
+
+    let (done, stop) = (AtomicU64::new(0), AtomicBool::new(false));
+    let send = c.send_file_progress(&src, "big.bin", &done, &stop);
+    let watch = async {
+        while done.load(Ordering::Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        stop.store(true, Ordering::Relaxed);
+    };
+    let (sent, saved) = tokio::join!(async { tokio::join!(send, watch).0 }, async {
+        s.accept_file().await.unwrap().save_into(&inbox).await
+    });
+    assert!(matches!(sent, Err(NetError::Cancelled)), "{sent:?}");
+    assert!(saved.is_err());
+    assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn malformed_datagrams_are_counted_and_skipped() {
     let (mut a, mut b) = (node("a"), node("b"));
     pair_registries(&mut a, &mut b);
