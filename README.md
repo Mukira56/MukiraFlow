@@ -63,11 +63,10 @@ numbers are illustrative). The orange edge is where the pointer crossed.*
 
 ## What does not exist yet
 
-* Verified sharing *from* a Linux computer: capture there is experimental
-  (`MUKIRAFLOW_CAPTURE=portal`) and has not been run yet.
-* Pairing from the desktop app (pair in a terminal for now).
+* Sharing *from* Linux on desktops other than KDE Plasma: it uses the XDG InputCapture portal, which
+  GNOME and KDE provide, but only KDE Plasma 6.3 has been tested.
 * Image and file clipboard (text only), and dragging files across the screen edge.
-* Signed installers and automatic updates. Releases are unsigned binaries.
+* Code-signed Windows binaries. Windows SmartScreen warns about the unsigned ones.
 
 See the roadmap below.
 

@@ -145,16 +145,14 @@ pub fn start(
     }
 }
 
-/// Linux capture through the InputCapture portal. Experimental and opt-in
-/// (`MUKIRAFLOW_CAPTURE=portal`) until it has been verified on hardware:
-/// the portal shows a permission dialog, and the agent waits up to 60 s for
-/// it before continuing without capture.
+/// Linux capture through the InputCapture portal (verified on KDE Plasma 6.3
+/// Wayland). `MUKIRAFLOW_CAPTURE=off` turns it off. The portal may show a
+/// permission dialog; the agent waits up to 60 s for it before continuing
+/// without capture.
 #[cfg(target_os = "linux")]
 async fn linux_capture(events: mpsc::Sender<CaptureEvent>, desktop: Rect) -> CaptureCtl {
-    if std::env::var("MUKIRAFLOW_CAPTURE").as_deref() != Ok("portal") {
-        tracing::info!(
-            "sharing this machine's keyboard and mouse is off (experimental: set MUKIRAFLOW_CAPTURE=portal)"
-        );
+    if std::env::var("MUKIRAFLOW_CAPTURE").as_deref() == Ok("off") {
+        tracing::info!("sharing this machine's keyboard and mouse is off (MUKIRAFLOW_CAPTURE=off)");
         return CaptureCtl::Unavailable(desktop);
     }
     let start = mf_platform::input::linux_capture::start(events);
