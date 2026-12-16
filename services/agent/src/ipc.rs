@@ -247,9 +247,12 @@ async fn answer(shared: &Shared, req: Request) -> Response {
                 return Response::err("only paired devices can be placed");
             }
             reg.set_side(fp, side);
-            // The connection manager applies it on its next scan (≤ 2 s).
             match reg.save(&path) {
-                Ok(()) => Response::ok(json!({ "fingerprint": fp.to_hex(), "side": side })),
+                Ok(()) => {
+                    let id = crate::peers::peer_id(fp);
+                    let _ = shared.engine.send(EngineIn::PeerSide { id, side }).await;
+                    Response::ok(json!({ "fingerprint": fp.to_hex(), "side": side }))
+                }
                 Err(e) => Response::err(e.to_string()),
             }
         }

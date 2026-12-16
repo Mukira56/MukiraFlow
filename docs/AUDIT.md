@@ -161,6 +161,10 @@ apply ("Takes effect within 2 seconds" in the app).
 **Fix.** The `layout` IPC command tells the engine directly, so changes are
 instant. The scan reloads the file only when its modification time changes.
 
+**Done (2026-12-16):** layout changes from the app now apply at once. The
+2-second re-read is kept, because its cost is not measurable (the agent idles
+at 0.08 % CPU in total) and it also picks up changes made with the CLI.
+
 ### 4.3 The app polls status every 1.5 s, even when hidden
 
 `App.tsx` `POLL_MS`. It is cheap per call, but it is pointless while the

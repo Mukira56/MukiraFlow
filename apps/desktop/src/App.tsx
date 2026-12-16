@@ -107,7 +107,7 @@ export function App() {
   const place = async (fp: string, side: Side | null) => {
     try {
       await setLayout(fp, side);
-      say(side ? `Placed ${side}. Takes effect within 2 seconds.` : "Unplaced.");
+      say(side ? `Placed ${side}.` : "Unplaced.");
       await refresh();
     } catch (e) {
       say(asAgentError(e).message, true);
