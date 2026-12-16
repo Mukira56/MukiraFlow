@@ -102,11 +102,25 @@ impl Prepared {
     }
 
     fn start(self) -> Node {
+        self.launch(false).0
+    }
+
+    fn launch(self, late: bool) -> (Node, Option<(oneshot::Sender<CaptureCtl>, CaptureCtl)>) {
         let captured: Log = Arc::default();
         let injected: Log = Arc::default();
-        let capture = CaptureCtl::Scripted {
+        let scripted = CaptureCtl::Scripted {
             desktop: self.desktop,
             log: captured.clone(),
+        };
+        let (capture, capture_later, handover) = if late {
+            let (tx, rx) = oneshot::channel();
+            (
+                CaptureCtl::Unavailable(self.desktop),
+                Some(rx),
+                Some((tx, scripted)),
+            )
+        } else {
+            (scripted, None, None)
         };
         let injector: Box<dyn Injector> = Box::new(RecordingInjector {
             log: injected.clone(),
@@ -118,7 +132,10 @@ impl Prepared {
         let task = tokio::spawn(net::serve(
             self.ctx,
             self.ep,
-            crate::net::ServeOptions::default(),
+            crate::net::ServeOptions {
+                capture_later,
+                ..Default::default()
+            },
             Timings::default(),
             capture,
             Some(injector),
@@ -127,7 +144,7 @@ impl Prepared {
                 let _ = stop_rx.await;
             },
         ));
-        Node {
+        let node = Node {
             cap: cap_tx,
             captured,
             injected,
@@ -135,7 +152,8 @@ impl Prepared {
             stop: Some(stop),
             task,
             _dir: self.dir,
-        }
+        };
+        (node, handover)
     }
 }
 
@@ -287,6 +305,136 @@ async fn edge_handoff_motion_keys_and_return() {
         injected_before,
         "input after returning must stay local"
     );
+
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returned_pointer_does_not_bounce_back_across_the_edge() {
+    let (a, b) = controller_and_receiver().await;
+    let crossings = |n: &Node| {
+        n.injected()
+            .iter()
+            .filter(|l| l.starts_with("move 2 "))
+            .count()
+    };
+
+    a.capture(CaptureEvent::Entered {
+        side: Side::Right,
+        at: Point::new(1919, 540),
+    })
+    .await;
+    eventually("first crossing", || crossings(&b) > 0).await;
+    a.capture(CaptureEvent::Motion {
+        dx: -500.0,
+        dy: 0.0,
+    })
+    .await;
+    eventually("pointer returns", || {
+        a.captured().iter().any(|l| l.starts_with("release 1917 "))
+    })
+    .await;
+
+    let releases = |n: &Node| {
+        n.captured()
+            .iter()
+            .filter(|l| l.starts_with("release"))
+            .count()
+    };
+    let before = releases(&a);
+    let crossed = crossings(&b);
+    a.capture(CaptureEvent::Entered {
+        side: Side::Right,
+        at: Point::new(1919, 540),
+    })
+    .await;
+    eventually("an immediate re-touch is handed back locally", || {
+        releases(&a) == before + 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        crossings(&b),
+        crossed,
+        "the pointer bounced back across the edge"
+    );
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    a.capture(CaptureEvent::Entered {
+        side: Side::Right,
+        at: Point::new(1919, 540),
+    })
+    .await;
+    eventually("a deliberate crossing after the pause works", || {
+        crossings(&b) > crossed
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn agent_serves_while_capture_is_still_starting() {
+    let a = Prepared::new("controller", WIN);
+    let b = Prepared::new("receiver", PARROT);
+    a.trust(&b, Some(Side::Right), true);
+    b.trust(&a, None, false);
+    let (a, handover) = a.launch(true);
+    let b = b.start();
+    let (tx, capture) = handover.expect("late capture");
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(a.captured().is_empty(), "{:?}", a.captured());
+    tx.send(capture).expect("engine waits for capture");
+    eventually("the late backend arms the right edge at once", || {
+        a.captured().iter().any(|l| l == "sides right")
+    })
+    .await;
+
+    a.capture(CaptureEvent::Entered {
+        side: Side::Right,
+        at: Point::new(1919, 540),
+    })
+    .await;
+    eventually("control crosses with the late backend", || {
+        b.injected().iter().any(|l| l.starts_with("move 2 "))
+    })
+    .await;
+
+    a.stop().await;
+    b.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn capture_overflow_releases_everything_and_returns_control() {
+    let (a, b) = controller_and_receiver().await;
+    a.capture(CaptureEvent::Entered {
+        side: Side::Right,
+        at: Point::new(1919, 100),
+    })
+    .await;
+    eventually("receiver accepts control", || !b.injected().is_empty()).await;
+    a.capture(CaptureEvent::Key {
+        usage: HidUsage(0xE1),
+        pressed: true,
+    })
+    .await;
+    eventually("shift is held on the receiver", || {
+        b.injected().iter().any(|l| l == "key 0xe1 true")
+    })
+    .await;
+
+    a.capture(CaptureEvent::Overflow).await;
+    eventually("receiver releases shift", || {
+        b.injected().iter().any(|l| l == "key 0xe1 false")
+    })
+    .await;
+    eventually("controller takes its pointer back", || {
+        a.captured().iter().any(|l| l.starts_with("release"))
+    })
+    .await;
 
     a.stop().await;
     b.stop().await;

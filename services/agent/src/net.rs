@@ -971,8 +971,16 @@ pub async fn run_agent(
         None
     };
     let (cap_tx, cap_rx) = tokio::sync::mpsc::channel(1024);
-    let (capture, injector) = crate::capture::start(cap_tx).await;
+    let (capture, injector, later) = crate::capture::start(cap_tx);
+    let capture_later = later.map(|f| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _ = tx.send(f.await);
+        });
+        rx
+    });
     let opts = ServeOptions {
+        capture_later,
         disc: disc.clone(),
         ipc: Some(mf_ipc::endpoint()),
         clipboard: cfg.clipboard.enabled,
@@ -996,6 +1004,7 @@ pub struct ServeOptions {
     pub clipboard: bool,
     /// Accept files from paired devices into this folder.
     pub inbox: Option<crate::peers::Inbox>,
+    pub capture_later: Option<tokio::sync::oneshot::Receiver<crate::capture::CaptureCtl>>,
 }
 
 /// Run the engine and connection manager on a bound endpoint with the given
@@ -1023,6 +1032,7 @@ pub async fn serve(
         ipc,
         clipboard,
         inbox,
+        capture_later,
     } = opts;
     let clip = if clipboard {
         crate::clipboard::ClipSync::open()
@@ -1033,6 +1043,14 @@ pub async fn serve(
         crate::engine::Engine::new(ctx.identity.fingerprint(), timings, capture, injector, clip);
     let (stop_engine, engine_stop_rx) = oneshot::channel();
     let engine_task = tokio::spawn(engine.run(engine_rx, engine_stop_rx));
+    if let Some(rx) = capture_later {
+        let tx = engine_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(c) = rx.await {
+                let _ = tx.send(crate::engine::EngineIn::CaptureReady(c)).await;
+            }
+        });
+    }
     // Captured local input goes to the engine.
     let fwd = engine_tx.clone();
     let forwarder = tokio::spawn(async move {

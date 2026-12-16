@@ -90,9 +90,12 @@ impl CaptureCtl {
 #[cfg(not(windows))]
 const FALLBACK_DESKTOP: Rect = Rect::new(0, 0, 1920, 1080);
 
+pub type Later = std::pin::Pin<Box<dyn std::future::Future<Output = CaptureCtl> + Send>>;
+
 /// Start capture and create the injector for this platform.
-#[cfg_attr(not(target_os = "linux"), allow(clippy::unused_async))]
-pub async fn start(events: mpsc::Sender<CaptureEvent>) -> (CaptureCtl, Option<Box<dyn Injector>>) {
+pub fn start(
+    events: mpsc::Sender<CaptureEvent>,
+) -> (CaptureCtl, Option<Box<dyn Injector>>, Option<Later>) {
     #[cfg(target_os = "linux")]
     {
         let desktop = mf_platform::input::linux_desktop::detect().unwrap_or_else(|| {
@@ -116,7 +119,11 @@ pub async fn start(events: mpsc::Sender<CaptureEvent>) -> (CaptureCtl, Option<Bo
                     None
                 }
             };
-        (linux_capture(events, desktop).await, injector)
+        (
+            CaptureCtl::Unavailable(desktop),
+            injector,
+            Some(Box::pin(linux_capture(events, desktop))),
+        )
     }
     #[cfg(windows)]
     {
@@ -129,12 +136,12 @@ pub async fn start(events: mpsc::Sender<CaptureEvent>) -> (CaptureCtl, Option<Bo
             }
         };
         let injector: Option<Box<dyn Injector>> = Some(Box::new(SendInputInjector::new()));
-        (capture, injector)
+        (capture, injector, None)
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         drop(events);
-        (CaptureCtl::Unavailable(FALLBACK_DESKTOP), None)
+        (CaptureCtl::Unavailable(FALLBACK_DESKTOP), None, None)
     }
 }
 

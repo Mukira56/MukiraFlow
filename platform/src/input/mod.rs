@@ -55,6 +55,67 @@ pub enum CaptureEvent {
     /// The system ended the capture on its own (e.g. the portal session
     /// was closed). Input is local again.
     Lost,
+    Overflow,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Debug)]
+pub(crate) struct Outbox {
+    tx: tokio::sync::mpsc::Sender<CaptureEvent>,
+    overflowed: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl Outbox {
+    pub(crate) fn new(tx: tokio::sync::mpsc::Sender<CaptureEvent>) -> Self {
+        Self {
+            tx,
+            overflowed: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn emit(&self, ev: CaptureEvent) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.overflowed.load(Relaxed) {
+            if self.tx.try_send(CaptureEvent::Overflow).is_err() {
+                return;
+            }
+            self.overflowed.store(false, Relaxed);
+        }
+        if self.tx.try_send(ev).is_err() {
+            self.overflowed.store(true, Relaxed);
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+mod outbox_tests {
+    use super::*;
+
+    fn key(u: u16) -> CaptureEvent {
+        CaptureEvent::Key {
+            usage: HidUsage(u),
+            pressed: true,
+        }
+    }
+
+    #[test]
+    fn a_dropped_event_is_reported_before_the_next_one() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(2);
+        let out = Outbox::new(tx);
+        for u in [1, 2, 3] {
+            out.emit(key(u));
+        }
+        let mut got = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            got.push(ev);
+        }
+        out.emit(key(4));
+        while let Ok(ev) = rx.try_recv() {
+            got.push(ev);
+        }
+        assert_eq!(got, [key(1), key(2), CaptureEvent::Overflow, key(4)]);
+    }
 }
 
 /// Applies input from a controlling peer to this machine.
