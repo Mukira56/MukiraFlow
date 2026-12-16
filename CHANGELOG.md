@@ -2,7 +2,23 @@
 
 All notable changes are recorded here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0-preview.3] — 2026-12-16
+
+### Added — measurement
+- `mukiraflow-agent stats`: input timing (captured → sent, arrived → injected), round trip, packets
+  sent and received, and motion lost, since the agent started. Works against agents already released.
+- `docs/AUDIT.md`, and real-use measurements in both directions in `docs/PERFORMANCE.md`.
+
+## [0.1.0-preview.2] — 2026-12-16
+
+### Fixed — input reliability
+- After the pointer comes back from another computer, the edge it crossed stays off for 750 ms. Before,
+  a small movement toward it sent the pointer straight back, and it had to be shaken inward.
+- With Linux sharing on, the agent serves at once instead of waiting for the InputCapture portal (3–39 s
+  measured, up to 60 s). Sharing switches on when the portal answers.
+- If captured input ever arrives faster than the agent can handle it, the session ends safely: everything
+  is released on both computers and the pointer is returned. Before, a dropped key-up could leave a key
+  held on the other computer.
 
 ### Changed — two-way control from Linux
 - On Linux, sharing this computer's keyboard and mouse through the XDG InputCapture portal is now on by
