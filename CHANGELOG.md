@@ -4,6 +4,8 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+## [0.1.0-preview.4] — 2026-12-16
+
 ### Added — transfer progress
 - File transfers show their progress in the app: a bar and "42 % · 1.2 GB of 3.0 GB" on the file's row,
   and a compact meter in the sidebar, visible from every screen, while anything moves.
@@ -18,6 +20,9 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
   ends, and the app runs `install` with its input closed. `install` now starts the agent directly,
   without a window and without passing on its own input and output handles, so the app no longer
   waits on an agent that keeps them open. Starting at sign-in is unchanged.
+
+### Changed
+- Placing a computer in the app takes effect at once (it waited for the next 2-second scan).
 
 ## [0.1.0-preview.3] — 2026-12-16
 
