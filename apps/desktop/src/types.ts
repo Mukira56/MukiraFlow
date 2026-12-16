@@ -131,6 +131,19 @@ export interface AgentStatus {
   discovery: boolean;
   engine: EngineStatus | null;
   pairing?: PairingState;
+  transfers?: LiveTransfer[];
+}
+
+export interface LiveTransfer {
+  id: number;
+  direction: "out" | "in";
+  name: string;
+  peer: string;
+  size: number;
+  done: number;
+  state: "active" | "done" | "failed";
+  detail: string | null;
+  secs: number;
 }
 
 export type Trust = "paired" | "revoked" | "unknown";

@@ -61,6 +61,13 @@ drawings). Borders 1 px `--rule`; the active screen outline 1.5 px `--ink`.
   actions as text buttons. Destructive actions ("Revoke") ask in place:
   the row turns into "Revoke win-laptop? It must pair again. [Revoke]
   [Keep]".
+* **Transfer progress**: a 2 px bar under the file's row, `--rule` track
+  and `--signal` fill (data moving between computers is "where things
+  flow"), square ends. The state column reads "42 % · 1.2 GB of 3.0 GB" in
+  tabular figures. While anything moves, the rail shows a compact meter
+  above "Check for updates": direction and percentage on one line, the file
+  name below, then the bar. The app polls every 400 ms while a transfer is
+  active, and every 1.5 s otherwise.
 * **Take back control**: a full-width text button with `--signal` outline,
   present on every screen while control is away or the engine is
   recovering. Hotkey reminder beside it: Ctrl+Alt+F12.

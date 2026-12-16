@@ -182,8 +182,17 @@ impl FileReceiver {
     }
 
     /// Receive into `dir` (created if missing). Returns the final path.
-    pub async fn save_into(mut self, dir: &Path) -> Result<PathBuf, NetError> {
-        let result = self.store(dir).await;
+    pub async fn save_into(self, dir: &Path) -> Result<PathBuf, NetError> {
+        self.save_into_progress(dir, &std::sync::atomic::AtomicU64::new(0))
+            .await
+    }
+
+    pub async fn save_into_progress(
+        mut self,
+        dir: &Path,
+        progress: &std::sync::atomic::AtomicU64,
+    ) -> Result<PathBuf, NetError> {
+        let result = self.store(dir, progress).await;
         match &result {
             Ok(_) => self.answer(answer::STORED, "").await,
             Err(e) => {
@@ -194,7 +203,11 @@ impl FileReceiver {
         result
     }
 
-    async fn store(&mut self, dir: &Path) -> Result<PathBuf, NetError> {
+    async fn store(
+        &mut self,
+        dir: &Path,
+        progress: &std::sync::atomic::AtomicU64,
+    ) -> Result<PathBuf, NetError> {
         let Some(name) = safe_name(&self.name) else {
             return Err(NetError::Protocol(format!(
                 "unusable file name {:?}",
@@ -222,6 +235,7 @@ impl FileReceiver {
                     return Err(NetError::Protocol("file larger than announced".into()));
                 }
                 f.write_all(&chunk.bytes).await?;
+                progress.store(got, std::sync::atomic::Ordering::Relaxed);
             }
             if got != self.size {
                 return Err(NetError::Protocol(format!(

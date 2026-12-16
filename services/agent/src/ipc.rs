@@ -22,6 +22,7 @@ pub struct Shared {
     pub ep: mf_network::Endpoint,
     pub pair: Arc<crate::pairdesk::PairDesk>,
     pub quit: watch::Sender<bool>,
+    pub transfers: Arc<crate::transfers::Board>,
 }
 
 /// Listen on `endpoint` until `stop` flips.
@@ -183,6 +184,7 @@ async fn answer(shared: &Shared, req: Request) -> Response {
                 "discovery": shared.disc.is_some(),
                 "engine": engine,
                 "pairing": shared.pair.state(),
+                "transfers": shared.transfers.snapshot(),
             }))
         }
         Request::Devices => {
@@ -301,13 +303,21 @@ async fn answer(shared: &Shared, req: Request) -> Response {
             };
             tracing::info!(to = %peer, %name, size = meta.len(), "sending file");
             let t0 = std::time::Instant::now();
-            match link.send_file(&path, &name).await {
+            let (id, done) =
+                shared
+                    .transfers
+                    .start(crate::transfers::Direction::Out, &name, &peer, meta.len());
+            match link.send_file_progress(&path, &name, &done).await {
                 Ok(n) => {
                     let secs = t0.elapsed().as_secs_f64();
                     tracing::info!(to = %peer, %name, bytes = n, secs, "file sent");
+                    shared.transfers.finish(id, Ok(String::new()));
                     Response::ok(json!({ "to": peer, "name": name, "bytes": n, "secs": secs }))
                 }
-                Err(e) => Response::err(format!("{name} not sent: {e}")),
+                Err(e) => {
+                    shared.transfers.finish(id, Err(e.to_string()));
+                    Response::err(format!("{name} not sent: {e}"))
+                }
             }
         }
         Request::PairListen { open } => {

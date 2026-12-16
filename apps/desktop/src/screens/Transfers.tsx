@@ -1,7 +1,9 @@
-import { formatBytes, type Transfer } from "../transfers";
+import type { LiveTransfer } from "../types";
+import { formatBytes, percent, type Transfer } from "../transfers";
 
 interface Props {
   items: Transfer[];
+  live: LiveTransfer[];
   onClear: () => void;
 }
 
@@ -20,8 +22,45 @@ function stateText(t: Transfer): string {
   }
 }
 
-export function Transfers({ items, onClear }: Props) {
+function Progress({ x }: { x: LiveTransfer }) {
+  const p = percent(x.done, x.size);
+  return (
+    <div
+      className="xfer-bar"
+      role="progressbar"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={p}
+      aria-label={`${x.name}: ${p} percent`}
+    >
+      <span style={{ width: `${p}%` }} />
+    </div>
+  );
+}
+
+function progressText(x: LiveTransfer): string {
+  return `${percent(x.done, x.size)} % · ${formatBytes(x.done)} of ${formatBytes(x.size)}`;
+}
+
+function incomingText(x: LiveTransfer): string {
+  switch (x.state) {
+    case "active":
+      return progressText(x);
+    case "done":
+      return `received · ${formatBytes(x.size)}`;
+    case "failed":
+      return "not received";
+  }
+}
+
+export function Transfers({ items, live, onClear }: Props) {
+  const incoming = live.filter((x) => x.direction === "in");
+  const outgoing = (t: Transfer) =>
+    t.state === "sending"
+      ? live.find((x) => x.direction === "out" && x.state === "active" && x.name === t.file && x.peer === t.to)
+      : undefined;
   const finished = items.some((t) => t.state === "sent" || t.state === "failed");
+  const empty = items.length === 0 && incoming.length === 0;
   return (
     <section className="transfers" aria-labelledby="transfers-h">
       <div className="section-head">
@@ -32,25 +71,65 @@ export function Transfers({ items, onClear }: Props) {
           </button>
         ) : null}
       </div>
-      {items.length === 0 ? (
+      {empty ? (
         <p className="hint">
           Drag files from your file manager onto a connected computer in the plan, or use the Send
           files button. They arrive in that computer’s Downloads/MukiraFlow folder.
         </p>
       ) : (
         <ul className="transfer-list" aria-live="polite">
-          {items.map((t) => (
-            <li key={t.id} className={`transfer ${t.state}`}>
-              <span className="transfer-file" title={t.file}>
-                {t.file}
+          {incoming.map((x) => (
+            <li key={`in-${x.id}`} className={`transfer in ${x.state}`}>
+              <span className="transfer-file" title={x.detail ?? x.name}>
+                {x.name}
               </span>
-              <span className="transfer-to">→ {t.to}</span>
-              <span className="transfer-state">{stateText(t)}</span>
-              {t.reason ? <span className="transfer-reason">{t.reason}</span> : null}
+              <span className="transfer-to">← {x.peer}</span>
+              <span className="transfer-state">{incomingText(x)}</span>
+              {x.state === "active" ? <Progress x={x} /> : null}
+              {x.state === "failed" && x.detail ? <span className="transfer-reason">{x.detail}</span> : null}
             </li>
           ))}
+          {items.map((t) => {
+            const x = outgoing(t);
+            return (
+              <li key={t.id} className={`transfer ${t.state}`}>
+                <span className="transfer-file" title={t.file}>
+                  {t.file}
+                </span>
+                <span className="transfer-to">→ {t.to}</span>
+                <span className="transfer-state">{x ? progressText(x) : stateText(t)}</span>
+                {x ? <Progress x={x} /> : null}
+                {t.reason ? <span className="transfer-reason">{t.reason}</span> : null}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
+  );
+}
+
+export function TransferMeter({ live }: { live: LiveTransfer[] }) {
+  const active = live.filter((x) => x.state === "active");
+  if (active.length === 0) return null;
+  const size = active.reduce((a, x) => a + x.size, 0);
+  const done = active.reduce((a, x) => a + x.done, 0);
+  const p = percent(done, size);
+  const one = active.length === 1 ? active[0] : undefined;
+  const verb = one ? (one.direction === "in" ? "Receiving" : "Sending") : `${active.length} files`;
+  const what = one ? one.name : `${formatBytes(done)} of ${formatBytes(size)}`;
+  return (
+    <div className="xfer-meter" role="status">
+      <div className="xfer-meter-line">
+        <span>{verb}</span>
+        <span className="xfer-meter-pct">{p} %</span>
+      </div>
+      <div className="xfer-meter-name" title={what}>
+        {what}
+      </div>
+      <div className="xfer-bar" aria-hidden="true">
+        <span style={{ width: `${p}%` }} />
+      </div>
+    </div>
   );
 }
