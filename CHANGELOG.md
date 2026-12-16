@@ -4,6 +4,17 @@ All notable changes are recorded here. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 
+### Added — updates
+- **Check for updates** in the desktop app. It reads a signed feed from the public
+  `Mukira56/MukiraFlow-releases` repository, verifies the update's signature
+  (tauri-plugin-updater), installs it and restarts the app.
+- The app ships with the agent inside. **Start the agent** installs and starts it when none is
+  running. **Update the agent** replaces an older running agent: the agent now accepts a `quit` request.
+- Release workflow: signed Windows installer (per-user NSIS) and Linux AppImage, each with the agent
+  inside, plus `latest.json`, published to both repositories. The tag must equal the workspace version.
+- The workspace version is now `0.1.0-preview.2`.
+- `docs/RELEASING.md`: secrets, the signing key, and how to cut a release.
+
 ### Added — pairing through the running agent and from the desktop app
 - `pair --listen` and `pair <device>` work while the agent runs. Before, they failed because the agent
   already held UDP port 47800. The agent accepts pairing connections only while its pairing window

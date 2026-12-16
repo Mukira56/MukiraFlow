@@ -21,6 +21,7 @@ pub struct Shared {
     pub disc: Option<Arc<Discovery>>,
     pub ep: mf_network::Endpoint,
     pub pair: Arc<crate::pairdesk::PairDesk>,
+    pub quit: watch::Sender<bool>,
 }
 
 /// Listen on `endpoint` until `stop` flips.
@@ -332,6 +333,11 @@ async fn answer(shared: &Shared, req: Request) -> Response {
             Err(e) => Response::err(e),
         },
         Request::PairState => Response::ok(shared.pair.state()),
+        Request::Quit => {
+            tracing::info!("asked to quit over the control interface");
+            let _ = shared.quit.send(true);
+            Response::ok(serde_json::Value::Null)
+        }
         Request::Emergency => match shared.engine.send(EngineIn::Emergency).await {
             Ok(()) => Response::ok(serde_json::Value::Null),
             Err(_) => Response::err("input engine not running"),

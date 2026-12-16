@@ -93,7 +93,7 @@ Platform setup: [Windows](docs/BUILDING_WINDOWS.md) · [Linux](docs/BUILDING_LIN
 [Architecture](docs/ARCHITECTURE.md) · [Network protocol](docs/NETWORK_PROTOCOL.md) ·
 [Security model](docs/SECURITY_MODEL.md) · [Security policy](SECURITY.md) ·
 [Performance](docs/PERFORMANCE.md) · [Testing](docs/TESTING.md) ·
-[Development](docs/DEVELOPMENT.md) · [Environment report](docs/ENVIRONMENT_REPORT.md) ·
+[Development](docs/DEVELOPMENT.md) · [Releasing](docs/RELEASING.md) · [Environment report](docs/ENVIRONMENT_REPORT.md) ·
 [Decisions](docs/adr/) · [Changelog](CHANGELOG.md)
 
 ## Roadmap

@@ -10,6 +10,7 @@ import {
   pairListen,
   pairWith,
   pickFiles,
+  startBundledAgent,
   revokeDevice,
   setLayout,
   takeBackControl,
@@ -19,6 +20,7 @@ import { Devices } from "./screens/Devices";
 import { Diagnostics } from "./screens/Diagnostics";
 import { PairingPrompt } from "./screens/Pairing";
 import { Transfers } from "./screens/Transfers";
+import { UpdateControl } from "./screens/Update";
 import { useTransfers } from "./transfers";
 import type { AgentError, AgentStatus, AppInfo, Device, EnvironmentReport, Side } from "./types";
 
@@ -254,9 +256,11 @@ export function App() {
           </div>
           {info ? (
             <div className="versions">
-              v{info.version} · protocol {info.protocol}
+              <div>v{info.version}</div>
+              <div>protocol {info.protocol}</div>
             </div>
           ) : null}
+          <UpdateControl />
         </footer>
       </nav>
 
@@ -281,6 +285,25 @@ export function App() {
           </div>
         ) : null}
 
+        {info?.bundled_agent && status && !agentError && status.version !== info.version ? (
+          <div className="agent-stale" role="status">
+            <span>
+              The agent is version {status.version}; this app includes {info.version}.
+            </span>
+            <button
+              className="btn"
+              onClick={() =>
+                void agentCall(async () => {
+                  await startBundledAgent();
+                  say(`The agent now runs version ${info.version}.`);
+                })
+              }
+            >
+              Update the agent
+            </button>
+          </div>
+        ) : null}
+
         {pairing && !agentError ? (
           <PairingPrompt pairing={pairing} onDecide={(a) => agentCall(() => pairDecide(a))} />
         ) : null}
@@ -299,7 +322,19 @@ export function App() {
         {screen === "diagnostics" ? (
           <Diagnostics report={report} probing={probing} onReprobe={probe} />
         ) : agentError ? (
-          <AgentDown error={agentError} onRetry={() => void refresh()} />
+          <AgentDown
+            error={agentError}
+            onRetry={() => void refresh()}
+            onStart={
+              info?.bundled_agent
+                ? () =>
+                    agentCall(async () => {
+                      await startBundledAgent();
+                      say("The agent is running and starts by itself when you log in.");
+                    })
+                : null
+            }
+          />
         ) : !status ? (
           <Loading />
         ) : screen === "desk" ? (
@@ -343,8 +378,26 @@ function Loading() {
   );
 }
 
-function AgentDown({ error, onRetry }: { error: AgentError; onRetry: () => void }) {
+function AgentDown({
+  error,
+  onRetry,
+  onStart,
+}: {
+  error: AgentError;
+  onRetry: () => void;
+  onStart: (() => Promise<void>) | null;
+}) {
   const [copied, setCopied] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const start = async () => {
+    if (!onStart) return;
+    setStarting(true);
+    try {
+      await onStart();
+    } finally {
+      setStarting(false);
+    }
+  };
   const copy = () => {
     void navigator.clipboard.writeText("mukiraflow-agent run").then(() => {
       setCopied(true);
@@ -358,7 +411,16 @@ function AgentDown({ error, onRetry }: { error: AgentError; onRetry: () => void 
         The agent is the background program that shares the keyboard and mouse. This window only
         shows and changes its settings.
       </p>
-      {error.kind === "not_running" ? (
+      {error.kind === "not_running" && onStart ? (
+        <>
+          <p>Start it now. It will also start by itself whenever you log in.</p>
+          <div className="cmd-row">
+            <button className="btn primary" disabled={starting} onClick={() => void start()}>
+              {starting ? "Starting the agent…" : "Start the agent"}
+            </button>
+          </div>
+        </>
+      ) : error.kind === "not_running" ? (
         <>
           <p>Start it in a terminal:</p>
           <div className="cmd-row">
@@ -371,7 +433,7 @@ function AgentDown({ error, onRetry }: { error: AgentError; onRetry: () => void 
       ) : (
         <p className="error-text">{error.message}</p>
       )}
-      <button className="btn" onClick={onRetry}>
+      <button className={onStart && error.kind === "not_running" ? "text-btn" : "btn"} onClick={onRetry}>
         Try again
       </button>
     </section>

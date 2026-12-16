@@ -24,6 +24,15 @@ export const revokeDevice = (fingerprint: string) => call("revoke_device", { fin
 export const takeBackControl = () => call("take_back_control");
 export const sendFile = <T>(device: string, path: string) => call<T>("send_file", { device, path });
 
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
+}
+
+export const checkUpdate = () => call<UpdateInfo | null>("check_update");
+export const installUpdate = () => call<null>("install_update");
+export const startBundledAgent = () => call<null>("start_bundled_agent");
+
 export const pairListen = (open: boolean) => call("pair_listen", { open });
 export const pairWith = (target: string) => call("pair_with", { target });
 export const pairDecide = (accept: boolean) => call("pair_decide", { accept });

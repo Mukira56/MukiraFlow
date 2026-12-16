@@ -996,3 +996,43 @@ kbd {
   outline: 2px solid var(--ink);
   outline-offset: -1px;
 }
+
+.update-line {
+  margin-top: 6px;
+  color: var(--ink-2);
+}
+
+.update-line.available {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink);
+}
+
+.update-line.bad {
+  color: var(--fault);
+}
+
+.update-btn {
+  margin-top: 4px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.update-install {
+  font-size: 12px;
+  padding: 3px 10px;
+}
+
+.agent-stale {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid var(--rule);
+  border-left: 2px solid var(--caution);
+  padding: 8px 12px;
+  margin-bottom: 20px;
+  color: var(--ink-2);
+}

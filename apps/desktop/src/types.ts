@@ -65,6 +65,7 @@ export interface EnvironmentReport {
 export interface AppInfo {
   version: string;
   protocol: string;
+  bundled_agent: boolean;
 }
 
 // Mirrors services/agent/src/ipc.rs and engine::EngineStatus. Keep in sync.

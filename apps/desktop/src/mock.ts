@@ -9,7 +9,7 @@ const ME = "e2925247ee73b95c" + "0d4f".repeat(12);
 const WIN = "8198cf1fe4d40be4ee168d29ee1897b1979efd50c6d9c73de61c1153eed8760e";
 const DESK = "31aa90c2b7d84f0f9e1c5a2b77e0c3d1f00ab12cd34ef5678901234567890abc";
 
-type Scenario = "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down" | "pairing" | "listening";
+type Scenario = "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down" | "pairing" | "listening" | "stale";
 
 function scenario(): Scenario {
   const s = new URLSearchParams(window.location.search).get("scenario");
@@ -84,7 +84,7 @@ function status(): AgentStatus {
   const s = scenario();
   const mode = s === "controlling" ? "controlling" : s === "controlled" ? "controlled" : s === "empty" ? "idle" : "local";
   return {
-    version: "0.1.0",
+    version: s === "stale" ? "0.1.0-preview.1" : "0.1.0-preview.2",
     device: "parrot",
     fingerprint: ME,
     discovery: true,
@@ -118,7 +118,16 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
   }
   switch (cmd) {
     case "app_info":
-      return { version: "0.1.0", protocol: "1.0" } as T;
+      return { version: "0.1.0-preview.2", protocol: "1.0", bundled_agent: true } as T;
+    case "check_update":
+      await new Promise((r) => setTimeout(r, 600));
+      return { version: "0.1.0-preview.3", notes: null } as T;
+    case "install_update":
+      await new Promise((r) => setTimeout(r, 60_000));
+      return null as T;
+    case "start_bundled_agent":
+      await new Promise((r) => setTimeout(r, 800));
+      return null as T;
     case "agent_status":
       return status() as T;
     case "agent_devices":
