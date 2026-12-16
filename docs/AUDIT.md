@@ -69,6 +69,9 @@ Both are met with a wide margin.
 | Sharing off (`MUKIRAFLOW_CAPTURE` unset, preview.2 default) | 0.24 s |
 | Portal capture on | **3.41 s**: 3.37 s of it waiting for the portal session |
 
+Later starts measured 12 s and 39 s for the portal alone. Its startup time
+varies widely on KDE. Since R2 the agent serves within 0.5 s regardless.
+
 ### 2.3 Loopback and micro-benchmarks
 
 These were measured earlier (2026-12-15) and are recorded in
@@ -79,9 +82,8 @@ These were measured earlier (2026-12-15) and are recorded in
 
 ### 2.4 Not measured yet
 
-* End-to-end input latency in either direction. This needs a one-way
-  timestamp; the heartbeat measures round trips only.
-* CPU and memory while actively controlling, in either direction.
+* End-to-end input latency: measured from Parrot's side in Stage 2. See
+  `docs/PERFORMANCE.md`, "Real use, both directions".
 * Anything on the Windows machine: idle cost, hook cost, injection cost.
 * Weak Wi-Fi, packet loss, congestion, long sessions, more than two machines.
 * The desktop app's memory and startup.

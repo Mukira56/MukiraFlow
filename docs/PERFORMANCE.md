@@ -20,6 +20,41 @@ relaxed atomic operations, so it is safe to call on the input thread.
 
 ## Measured results
 
+### Real use, both directions (2026-12-16)
+
+Two real laptops on 2.4 GHz Wi-Fi: Parrot (i5-6300U, KDE Plasma 6.3 Wayland,
+Wi-Fi power saving on, signal −19 dBm) and Windows 11 (1366×768). The owner
+moved the pointer and typed in both directions for about 2 minutes. Figures
+are from `mukiraflow-agent stats` on Parrot. The Windows agent was
+preview.2 without the stats build, so its own processing time is not
+included.
+
+| Milliseconds | Count | p50 | p95 | p99 | max |
+|---|---|---|---|---|---|
+| Parrot: captured → sent (controlling Windows) | 1262 | 0.01 | 0.03 | 0.04 | 0.08 |
+| Parrot: arrived → injected (controlled by Windows) | 1204 | 0.08 | 0.13 | 0.17 | 0.29 |
+| Round trip Parrot ↔ Windows (heartbeats) | 360 | 6.14 | 10.49 | 15.62 | 68.90 |
+
+| Packets | |
+|---|---|
+| Sent by Parrot | 1058 motion, 208 keys/buttons/wheel |
+| Received by Parrot | 1008 motion (none out of date), 196 keys/buttons/wheel |
+| Lost (from sequence gaps) | 0 of 1204 |
+
+Agent resources over the 325 s run, active parts included: 1.07 s of CPU
+time (0.33 % of one core on average) and 15.9 MB resident memory.
+
+**Reading.** The agent's own work is under 0.2 ms per event in each
+direction. The network is the cost. Taking half the round trip as the
+one-way time, it is about 3 ms at p50 and 8 ms at p99, with rare spikes up
+to about 35 ms. That puts the end-to-end estimate at **about 3 ms typical
+and 8 ms at p99**. This excludes the operating system's own input and
+display pipeline, which this tool cannot see.
+
+Since 97 % or more of the latency is Wi-Fi, optimizing agent code further
+cannot be felt. The spikes are the target. Wi-Fi power saving was on during
+this run; testing with it off is the next measurement.
+
 ### Transport (Parrot machine, i5-6300U, Linux 7.2, release build, loopback)
 
 Measured 2026-12-15 with `mukiraflow-agent ping 127.0.0.1:<port> 30`
