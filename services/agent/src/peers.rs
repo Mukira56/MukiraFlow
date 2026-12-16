@@ -65,6 +65,7 @@ struct Book {
 pub struct Inbox {
     pub dir: std::path::PathBuf,
     pub max_bytes: u64,
+    pub board: Arc<crate::transfers::Board>,
 }
 
 impl Inbox {
@@ -82,6 +83,7 @@ impl Inbox {
         Some(Self {
             dir,
             max_bytes: c.max_mb.saturating_mul(1 << 20),
+            board: Arc::default(),
         })
     }
 
@@ -97,9 +99,18 @@ impl Inbox {
             return;
         }
         tracing::info!(%from, %name, size, "receiving file");
-        match f.save_into(&self.dir).await {
-            Ok(path) => tracing::info!(%from, path = %path.display(), size, "file received"),
-            Err(e) => tracing::warn!(%from, %name, "file not received: {e}"),
+        let (id, done) = self
+            .board
+            .start(crate::transfers::Direction::In, &name, from, size);
+        match f.save_into_progress(&self.dir, &done).await {
+            Ok(path) => {
+                tracing::info!(%from, path = %path.display(), size, "file received");
+                self.board.finish(id, Ok(path.display().to_string()));
+            }
+            Err(e) => {
+                tracing::warn!(%from, %name, "file not received: {e}");
+                self.board.finish(id, Err(e.to_string()));
+            }
         }
     }
 }

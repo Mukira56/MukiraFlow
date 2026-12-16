@@ -70,6 +70,11 @@ export function useTransfers() {
   return { items, send, clearFinished };
 }
 
+export function percent(done: number, size: number): number {
+  if (size <= 0) return 100;
+  return Math.min(100, Math.floor((done * 100) / size));
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ["KB", "MB", "GB", "TB"];

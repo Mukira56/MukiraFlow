@@ -19,7 +19,7 @@ import { Desk } from "./screens/Desk";
 import { Devices } from "./screens/Devices";
 import { Diagnostics } from "./screens/Diagnostics";
 import { PairingPrompt } from "./screens/Pairing";
-import { Transfers } from "./screens/Transfers";
+import { TransferMeter, Transfers } from "./screens/Transfers";
 import { UpdateControl } from "./screens/Update";
 import { useTransfers } from "./transfers";
 import type { AgentError, AgentStatus, AppInfo, Device, EnvironmentReport, Side } from "./types";
@@ -33,6 +33,7 @@ const NAV: { id: Screen; label: string }[] = [
 ];
 
 const POLL_MS = 1500;
+const POLL_BUSY_MS = 400;
 
 /** `?screen=devices` opens a section directly (handy for testing). */
 function initialScreen(): Screen {
@@ -67,6 +68,8 @@ export function App() {
       .finally(() => setProbing(false));
   }, [say]);
 
+  const moving = status?.transfers ?? [];
+  const busy = moving.some((x) => x.state === "active");
   const shown = useRef("");
   const refresh = useCallback(async () => {
     try {
@@ -96,13 +99,13 @@ export function App() {
       if (!document.hidden) void refresh();
     };
     tick();
-    const t = window.setInterval(tick, POLL_MS);
+    const t = window.setInterval(tick, busy ? POLL_BUSY_MS : POLL_MS);
     document.addEventListener("visibilitychange", tick);
     return () => {
       window.clearInterval(t);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [refresh]);
+  }, [refresh, busy]);
 
   const place = async (fp: string, side: Side | null) => {
     try {
@@ -273,6 +276,7 @@ export function App() {
               <div>protocol {info.protocol}</div>
             </div>
           ) : null}
+          <TransferMeter live={moving} />
           <UpdateControl />
         </footer>
       </nav>
@@ -360,8 +364,8 @@ export function App() {
               dropTarget={drag?.target ?? null}
               onGoPair={() => setScreen("devices")}
             />
-            {transfers.items.length > 0 || reachable.length > 0 ? (
-              <Transfers items={transfers.items} onClear={transfers.clearFinished} />
+            {transfers.items.length > 0 || reachable.length > 0 || moving.length > 0 ? (
+              <Transfers items={transfers.items} live={moving} onClear={transfers.clearFinished} />
             ) : null}
           </>
         ) : (

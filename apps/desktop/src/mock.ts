@@ -3,13 +3,13 @@
 // Never part of the Tauri build: api.ts only loads it when the Tauri
 // bridge is absent and Vite is in dev mode.
 
-import type { AgentStatus, Device, PairingState } from "./types";
+import type { AgentStatus, Device, LiveTransfer, PairingState } from "./types";
 
 const ME = "e2925247ee73b95c" + "0d4f".repeat(12);
 const WIN = "8198cf1fe4d40be4ee168d29ee1897b1979efd50c6d9c73de61c1153eed8760e";
 const DESK = "31aa90c2b7d84f0f9e1c5a2b77e0c3d1f00ab12cd34ef5678901234567890abc";
 
-type Scenario = "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down" | "pairing" | "listening" | "stale";
+type Scenario = "transferring" | "idle" | "controlling" | "controlled" | "unplaced" | "empty" | "down" | "pairing" | "listening" | "stale";
 
 function scenario(): Scenario {
   const s = new URLSearchParams(window.location.search).get("scenario");
@@ -80,6 +80,54 @@ function devices(): Device[] {
   return list;
 }
 
+const sends: { id: number; name: string; size: number; start: number }[] = [];
+const SEND_MS = 12_000;
+
+function transfers(): LiveTransfer[] {
+  const now = Date.now();
+  const out: LiveTransfer[] = sends.map((x) => {
+    const t = Math.min(1, (now - x.start) / SEND_MS);
+    return {
+      id: x.id,
+      direction: "out",
+      name: x.name,
+      peer: "win-laptop",
+      size: x.size,
+      done: Math.floor(x.size * t),
+      state: t < 1 ? "active" : "done",
+      detail: null,
+      secs: (now - x.start) / 1000,
+    };
+  });
+  if (scenario() !== "transferring") return out;
+  const t = ((now / 1000) % 40) / 40;
+  return [
+    {
+      id: 900,
+      direction: "in",
+      name: "parrot-7.1-amd64.iso",
+      peer: "win-laptop",
+      size: 5_368_709_120,
+      done: Math.floor(5_368_709_120 * t),
+      state: "active",
+      detail: null,
+      secs: 12,
+    },
+    {
+      id: 901,
+      direction: "in",
+      name: "invoice-march.pdf",
+      peer: "win-laptop",
+      size: 482_113,
+      done: 482_113,
+      state: "done",
+      detail: "/home/mukira/Downloads/MukiraFlow/invoice-march.pdf",
+      secs: 0.3,
+    },
+    ...out,
+  ];
+}
+
 function status(): AgentStatus {
   const s = scenario();
   const mode = s === "controlling" ? "controlling" : s === "controlled" ? "controlled" : s === "empty" ? "idle" : "local";
@@ -89,6 +137,7 @@ function status(): AgentStatus {
     fingerprint: ME,
     discovery: true,
     pairing: pairing(),
+    transfers: transfers(),
     engine: {
       capture: "unavailable",
       injection: true,
@@ -146,6 +195,12 @@ export async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>)
     case "send_file": {
       const path = String(args?.path ?? "");
       const name = path.split("/").pop() ?? path;
+      if (scenario() === "transferring" && !path.includes("disk-image")) {
+        const x = { id: sends.length + 1, name, size: 2_147_483_648, start: Date.now() };
+        sends.push(x);
+        await new Promise((r) => setTimeout(r, SEND_MS));
+        return { to: "win-laptop", name, bytes: x.size, secs: SEND_MS / 1000 } as T;
+      }
       await new Promise((r) => setTimeout(r, 900));
       if (path.includes("disk-image")) {
         throw {

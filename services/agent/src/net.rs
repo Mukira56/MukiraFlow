@@ -1128,6 +1128,9 @@ pub async fn serve(
     let (stop_peers, peers_stop_rx) = watch::channel(false);
     let ctx = Arc::new(ctx);
     let desk = Arc::new(crate::pairdesk::PairDesk::default());
+    let board: Arc<crate::transfers::Board> = inbox
+        .as_ref()
+        .map_or_else(Arc::default, |i| i.board.clone());
     let (quit_tx, mut quit_rx) = watch::channel(false);
     let ipc_task = ipc.map(|endpoint| {
         let shared = crate::ipc::Shared {
@@ -1137,6 +1140,7 @@ pub async fn serve(
             ep: ep.clone(),
             pair: desk.clone(),
             quit: quit_tx.clone(),
+            transfers: board.clone(),
         };
         tokio::spawn(crate::ipc::serve(shared, endpoint, stop_peers.subscribe()))
     });

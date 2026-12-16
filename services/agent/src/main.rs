@@ -22,6 +22,7 @@ mod ipc;
 mod net;
 mod pairdesk;
 mod peers;
+mod transfers;
 
 use mf_config::{Config, Paths};
 use mf_diagnostics::{LogSettings, init_logging};

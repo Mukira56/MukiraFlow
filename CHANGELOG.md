@@ -2,6 +2,14 @@
 
 All notable changes are recorded here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added — transfer progress
+- File transfers show their progress in the app: a bar and "42 % · 1.2 GB of 3.0 GB" on the file's row,
+  and a compact meter in the sidebar, visible from every screen, while anything moves.
+- Incoming files now appear in the app as well (from whom, progress, then where they were saved).
+- `status` includes the agent's live transfers; the app polls every 400 ms while one is active.
+
 ## [0.1.0-preview.3] — 2026-12-16
 
 ### Added — measurement

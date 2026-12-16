@@ -795,6 +795,16 @@ impl Link {
     /// (its answer comes after the file is synced and renamed), or an error
     /// if the peer refused, failed, or the link broke.
     pub async fn send_file(&self, path: &std::path::Path, name: &str) -> Result<u64, NetError> {
+        self.send_file_progress(path, name, &AtomicU64::new(0))
+            .await
+    }
+
+    pub async fn send_file_progress(
+        &self,
+        path: &std::path::Path,
+        name: &str,
+        progress: &AtomicU64,
+    ) -> Result<u64, NetError> {
         use tokio::io::AsyncReadExt;
         let mut file = tokio::fs::File::open(path).await?;
         let size = file.metadata().await?.len();
@@ -823,6 +833,7 @@ impl Link {
                 };
             }
             sent += n as u64;
+            progress.store(sent, Ordering::Relaxed);
         }
         send.finish()
             .map_err(|e| NetError::Protocol(e.to_string()))?;
